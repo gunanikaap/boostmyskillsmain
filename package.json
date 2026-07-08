@@ -1,0 +1,36 @@
+{
+  "name": "boostmyskills-local",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BoostMySkills local MVP - database-backed learner catalogue (Day 1)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:wait": "node --env-file=.env.local scripts/wait-for-db.mjs",
+    "migrate": "node --env-file=.env.local scripts/migrate.mjs",
+    "seed": "node --env-file=.env.local scripts/seed.mjs",
+    "test": "node --env-file=.env.local tests/visibility.check.mjs",
+    "check": "node --env-file=.env.local tests/visibility.check.mjs"
+  },
+  "dependencies": {
+    "next": "^15.4.0",
+    "pg": "^8.13.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@eslint/eslintrc": "^3.2.0",
+    "eslint": "^9.18.0",
+    "eslint-config-next": "^15.4.0",
+    "typescript": "^5.7.0"
+  }
+}
