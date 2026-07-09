@@ -1,34 +1,54 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 
 export type HeaderCourse = { meta: string | null; title: string } | null;
 
-type Store = { course: HeaderCourse; setCourse: (c: HeaderCourse) => void };
-
-const HeaderCourseContext = createContext<Store | null>(null);
+// Two separate contexts: the value (changes when a course is set) and the
+// setter (stable — a useState dispatcher keeps a constant identity). Keeping
+// them apart means SetHeaderCourse depends only on the stable setter, so it
+// never re-runs its effect just because the course value changed.
+const CourseValueContext = createContext<HeaderCourse>(null);
+const CourseSetterContext = createContext<Dispatch<SetStateAction<HeaderCourse>>>(() => {});
 
 export function HeaderCourseProvider({ children }: { children: React.ReactNode }) {
   const [course, setCourse] = useState<HeaderCourse>(null);
   return (
-    <HeaderCourseContext.Provider value={{ course, setCourse }}>
-      {children}
-    </HeaderCourseContext.Provider>
+    <CourseSetterContext.Provider value={setCourse}>
+      <CourseValueContext.Provider value={course}>{children}</CourseValueContext.Provider>
+    </CourseSetterContext.Provider>
   );
 }
 
 export function useHeaderCourse(): HeaderCourse {
-  return useContext(HeaderCourseContext)?.course ?? null;
+  return useContext(CourseValueContext);
 }
 
 // Rendered ONLY by the micro-credential page. It puts that course into the
-// header while the page is mounted and clears it the moment you navigate away,
+// header while the page is mounted and clears it on unmount (navigation away),
 // so the course info can never appear on any other page.
 export function SetHeaderCourse({ meta, title }: { meta: string | null; title: string }) {
-  const store = useContext(HeaderCourseContext);
+  const setCourse = useContext(CourseSetterContext);
+  // Stable payload derived from primitive props.
+  const payload = useMemo<HeaderCourse>(() => ({ meta, title }), [meta, title]);
+
+  // Set (or update) the header course when the payload changes.
   useEffect(() => {
-    store?.setCourse({ meta, title });
-    return () => store?.setCourse(null);
-  }, [store, meta, title]);
+    setCourse(payload);
+  }, [setCourse, payload]);
+
+  // Clear ONLY on unmount, not on every update.
+  useEffect(() => {
+    return () => setCourse(null);
+  }, [setCourse]);
+
   return null;
 }
