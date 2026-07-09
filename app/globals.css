@@ -267,39 +267,6 @@ img {
   padding: 40px 0 24px;
 }
 
-/* ---------------- Hero (home) ---------------- */
-.hero {
-  background: linear-gradient(180deg, var(--tint) 0%, #ffffff 100%);
-  padding: 64px 0 72px;
-}
-.hero-badge {
-  display: inline-block;
-  background: var(--tint-2);
-  color: var(--green-dark);
-  font-weight: 600;
-  font-size: 0.85rem;
-  padding: 7px 14px;
-  border-radius: 999px;
-  margin-bottom: 20px;
-}
-.hero h1 {
-  font-size: 3.4rem;
-  letter-spacing: -0.03em;
-  max-width: 15ch;
-}
-.hero p {
-  color: var(--muted);
-  max-width: 54ch;
-  margin: 20px 0 30px;
-  font-size: 1.15rem;
-  font-weight: 500;
-}
-.hero-actions {
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
 /* ---------------- Cards (shared) ---------------- */
 .card {
   background: #fff;
