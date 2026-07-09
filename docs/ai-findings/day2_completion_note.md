@@ -9,8 +9,10 @@ with tests, without disturbing Day 1.
 - **Worktree:** `D:\boostmyskillsmain\Application` (the root `D:\boostmyskillsmain` is not a repo).
 - **Branch:** `day2-auth-admin-redirects` (branched off `day1-ui-cleanup-stabilise`).
 - **Base commit:** `ebe0cf9` (Day 1 tag `day1-local-db-foundation` at `a1e8d1e`).
-- **Day 2 commit hash:** the commit tagged `day2-auth-admin-redirects` (`git log -1 day2-auth-admin-redirects`).
-- **Tag:** `day2-auth-admin-redirects` (local only; **not pushed**).
+- **Day 2 commits:** `9dd2f65` (initial Day 2 work) + a Codex-fix commit
+  `Fix redirect target validation hardening` (see the "Codex fix pass" section).
+- **Final tag (non-ambiguous):** `day2-auth-admin-redirects-ready` (local only; **not pushed**).
+  The old ambiguous tag `day2-auth-admin-redirects` (same name as the branch) was removed locally.
 
 ## Summary of Day 2 changes
 
@@ -182,10 +184,12 @@ renders a "403 — Forbidden" page (HTTP 200). The denial itself is fully server
 
 ## No-secret check result
 
-- `.env` and `.env.local` confirmed **git-ignored** (`git check-ignore`).
-- `.env.example` contains **placeholder dev values only** (blank Clerk keys) — safe to commit.
-- Secret-pattern scan (`sk_live`, `sk_test`, `CLERK_SECRET_KEY=…`, `AWS_*`, `BACKBLAZE`,
-  `PRIVATE KEY`, …) over all changed/added files: **no matches**.
+- `git ls-files` shows **no `.env` and no `.env.local` tracked**; both remain git-ignored. Only
+  `.env.example` is tracked, and it holds **placeholder dev values only** (blank Clerk keys).
+- Secret-pattern scan over every file changed vs `HEAD` for these exact patterns produced
+  **zero matches**: `CLERK_SECRET_KEY=<value>`, `AWS_ACCESS_KEY_ID=<value>`,
+  `AWS_SECRET_ACCESS_KEY=<value>`, `BACKBLAZE`, `BEGIN … PRIVATE KEY`, `sk_live_`, `sk_test_`.
+- No real secret values were printed at any point.
 
 ## Blockers / deferred items
 
@@ -200,8 +204,44 @@ Learner enrolment, programme fan-out, course player, section/subsection/unit bui
 certificate generation/PDF, OLX import/export, migration dry-run, analytics, password reset, email
 verification, learner profile editing, UAT/production deployment, and the full redirect map.
 
+## Codex fix pass (redirect hardening)
+
+Codex verdict was **CONDITIONAL PASS**. One blocking finding plus one repo-hygiene note; both resolved.
+
+**Blocking — encoded open-redirect / header-injection bypass.** `validateRedirectTarget` checked
+only the raw string, so percent-encoded payloads slipped through: `/%2F%2Fevil.example`,
+`/%5C%5Cevil.example`, `/%0d%0aLocation:%20https://evil.example`, and the double-encoded
+`/%252F%252Fevil.example` were all wrongly accepted.
+
+**Resolution** (`lib/redirects/validateRedirectTarget.ts`): the validator now applies the same
+structural checks to the raw string **and to each percent-decoded form**, iterating up to 3 decode
+passes (so single-, double-, and triple-encoded payloads are caught). Each form must: be non-empty,
+contain no whitespace, no control chars (incl. CR/LF → blocks header injection), no backslash, not
+start with `//`, not match a URI scheme, and start with exactly one `/`. `decodeURIComponent`
+failures (malformed `%`) are rejected; anything still changing after the bounded passes is rejected.
+`resolveRedirect` / `toResolvedRedirect` were unchanged — they already route through the validator,
+so the DB path inherits the hardening (defense in depth: an unsafe row can never emit a redirect).
+Safe internal paths with query strings and fragments (`/programs?tab=active`, `/tos#main`) still pass.
+
+**Tests** (`tests/redirects.check.mjs`): added a "safe internal targets" block (incl. query/fragment)
+and expanded the unsafe block to cover encoded slashes (`%2F`/`%2f`), encoded backslashes
+(`%5C`/`%5c`), literal backslashes, encoded CRLF/`Set-Cookie` header injection, encoded tab/space/NUL
+(`%09`/`%20`/`%00`), the double-encoded `%252F%252F`, and malformed `%`. Added two `toResolvedRedirect`
+defense-in-depth checks for an encoded open-redirect row and an encoded-CRLF row. Existing tests
+preserved (`/terms → /tos`, unknown path → no redirect, raw external/open redirects rejected).
+
+**Non-blocking cleanups:** admin heading now reads the literal **"BoostMySkills Admin"**
+(`app/admin/page.tsx`); this note updated.
+
+**Commands re-run (via `npm.cmd`):** `seed:redirects` (2 rows), `test:redirects` (all pass, now
+incl. all encoded cases), `test:auth`, `test`, `test:all` (exit 0), `typecheck` (0), `lint` (0),
+`build` (0). No-secret check re-run — see above.
+
 ## Commit / Tag
 
-- Commit message: `Day 2 auth guards and redirect skeleton` (on branch `day2-auth-admin-redirects`).
-- Tag: `day2-auth-admin-redirects` (local; **not pushed**). Resolve the exact hash with
-  `git log -1 --format=%H day2-auth-admin-redirects`.
+- Initial Day 2 commit: `9dd2f65` — `Day 2 auth guards and redirect skeleton`.
+- Codex-fix commit: `Fix redirect target validation hardening` (files: `lib/redirects/
+  validateRedirectTarget.ts`, `tests/redirects.check.mjs`, `app/admin/page.tsx`, this note).
+- **Final tag:** `day2-auth-admin-redirects-ready` (local; **not pushed**) at the fix HEAD. Resolve
+  the exact hash with `git log -1 --format=%H day2-auth-admin-redirects-ready`. The old ambiguous
+  tag `day2-auth-admin-redirects` was deleted locally to remove the branch/tag name clash.

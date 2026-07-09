@@ -20,8 +20,8 @@ export default async function AdminDashboardPage() {
   return (
     <main className="admin-main">
       <header className="admin-header">
-        <p className="admin-eyebrow">BoostMySkills</p>
-        <h1>Admin</h1>
+        <p className="admin-eyebrow">Admin console</p>
+        <h1>BoostMySkills Admin</h1>
         <p className="admin-user">
           Signed in as <strong>{admin.displayName ?? admin.email}</strong>{" "}
           <span className="admin-badge">{admin.role}</span> — {admin.email}

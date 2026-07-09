@@ -78,23 +78,67 @@ async function main() {
   const unknown = await resolveRedirect("/definitely-not-a-real-path");
   check("unknown path returns null (no redirect)", unknown === null);
 
-  console.log("Unsafe / open-redirect targets are rejected:");
+  console.log("Safe internal targets are accepted (incl. query/fragment):");
+  const safeTargets = [
+    "/tos",
+    "/courses",
+    "/courses/example-course",
+    "/courses/some-slug",
+    "/programs",
+    "/programs?tab=active",
+    "/some/path?query=value",
+    "/some/path#section",
+    "/tos#main",
+  ];
+  for (const t of safeTargets) {
+    check(`validateRedirectTarget accepts ${JSON.stringify(t)}`, validateRedirectTarget(t).ok === true);
+  }
+
+  console.log("Unsafe / open-redirect / header-injection targets are rejected:");
   const unsafeTargets = [
+    // raw open redirects & schemes
     "//evil.example",
-    "https://evil.example",
+    "///evil.example",
+    "http://evil.example",
     "http://evil.example/x",
+    "https://evil.example",
     "javascript:alert(1)",
+    "data:text/html,test",
     "data:text/html;base64,AAAA",
-    "mailto:x@y.z",
-    "\\\\evil.example",
-    "/path\\to\\evil",
+    "mailto:test@example.com",
     "ftp://evil.example",
+    // backslash tricks (literal)
+    "\\evil.example",
+    "/\\evil.example",
+    "/path\\to\\evil",
+    "\\\\evil.example",
+    // whitespace / control / empty
     "",
+    "   ",
+    "  /tos  ",
+    "/tab\there",
+    "/new\nline",
+    // encoded open redirects (single-encoded)
+    "/%2F%2Fevil.example",
+    "/%2f%2fevil.example",
+    "/%5C%5Cevil.example",
+    "/%5c%5cevil.example",
+    // encoded CRLF / header injection
+    "/%0d%0aLocation:%20https://evil.example",
+    "/%0ASet-Cookie:%20x=y",
+    // encoded tab / space / NUL
+    "/%09admin",
+    "/path%20with%20spaces",
+    "/%00",
+    // double-encoded open redirect
+    "/%252F%252Fevil.example",
+    // malformed percent-encoding
+    "/%",
+    "/%zz",
   ];
   for (const t of unsafeTargets) {
     check(`validateRedirectTarget rejects ${JSON.stringify(t)}`, validateRedirectTarget(t).ok === false);
   }
-  check("validateRedirectTarget accepts a normal internal path", validateRedirectTarget("/tos").ok === true);
 
   // Defense in depth: even if a row somehow held an unsafe target, resolve -> null.
   check(
@@ -108,6 +152,20 @@ async function main() {
     "toResolvedRedirect refuses a protocol-relative target row",
     toResolvedRedirect(
       { old_path: "/x", new_path: "//evil.example", redirect_type: 301, is_active: true },
+      "/x",
+    ) === null,
+  );
+  check(
+    "toResolvedRedirect refuses an encoded open-redirect target row",
+    toResolvedRedirect(
+      { old_path: "/x", new_path: "/%2F%2Fevil.example", redirect_type: 301, is_active: true },
+      "/x",
+    ) === null,
+  );
+  check(
+    "toResolvedRedirect refuses an encoded CRLF target row",
+    toResolvedRedirect(
+      { old_path: "/x", new_path: "/%0d%0aSet-Cookie:%20x=y", redirect_type: 301, is_active: true },
       "/x",
     ) === null,
   );
