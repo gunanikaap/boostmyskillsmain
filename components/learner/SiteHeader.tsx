@@ -43,13 +43,15 @@ export default function SiteHeader() {
         </nav>
 
         <div className="header-actions">
-          {/* Day 1: auth is not implemented; these are visual placeholders. */}
-          <a href="#" className="btn-register">
+          {/* Day 2: Clerk is not connected yet, so these point at the local-auth
+              demo switcher (dev only; 404s in production). Real Clerk sign-in /
+              sign-up routes arrive on a later day. */}
+          <Link href="/local-auth" className="btn-register">
             Register for free
-          </a>
-          <a href="#" className="btn-signin">
+          </Link>
+          <Link href="/local-auth" className="btn-signin">
             Sign in
-          </a>
+          </Link>
         </div>
       </div>
     </header>

@@ -14,7 +14,11 @@
     "db:wait": "node --env-file=.env.local scripts/wait-for-db.mjs",
     "migrate": "node --env-file=.env.local scripts/migrate.mjs",
     "seed": "node --env-file=.env.local scripts/seed.mjs",
+    "seed:redirects": "node --env-file=.env.local scripts/seed-redirects.mjs",
     "test": "node --env-file=.env.local tests/visibility.check.mjs",
+    "test:auth": "node --env-file=.env.local tests/admin-guard.check.mjs",
+    "test:redirects": "node --env-file=.env.local tests/redirects.check.mjs",
+    "test:all": "npm run test && npm run test:auth && npm run test:redirects",
     "check": "node --env-file=.env.local tests/visibility.check.mjs"
   },
   "dependencies": {

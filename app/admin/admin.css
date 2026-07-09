@@ -1,0 +1,83 @@
+/* Admin shell — deliberately plain/functional (not the learner theme). */
+.admin-shell {
+  min-height: 60vh;
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 2.5rem 1.5rem 3.5rem;
+}
+.admin-main {
+  max-width: 960px;
+  margin: 0 auto;
+}
+.admin-header {
+  border-bottom: 1px solid #1e293b;
+  padding-bottom: 1.25rem;
+  margin-bottom: 1.75rem;
+}
+.admin-eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.72rem;
+  color: #38bdf8;
+  margin: 0 0 0.25rem;
+}
+.admin-header h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.9rem;
+}
+.admin-user {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 0.95rem;
+}
+.admin-badge {
+  display: inline-block;
+  background: #14532d;
+  color: #bbf7d0;
+  border-radius: 999px;
+  padding: 0.05rem 0.6rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  vertical-align: middle;
+}
+.admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 1rem;
+}
+.admin-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 1.1rem 1.2rem;
+}
+.admin-card h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.1rem;
+}
+.admin-card p {
+  margin: 0 0 0.9rem;
+  color: #94a3b8;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+.admin-soon {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #64748b;
+  border: 1px dashed #475569;
+  border-radius: 6px;
+  padding: 0.15rem 0.5rem;
+}
+.admin-foot {
+  margin-top: 2rem;
+}
+.admin-foot a {
+  color: #38bdf8;
+  text-decoration: none;
+}
+.admin-foot a:hover {
+  text-decoration: underline;
+}

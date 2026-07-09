@@ -1,0 +1,20 @@
+import type { Metadata } from "next";
+import { requireAdmin } from "@/lib/auth/requireAdmin";
+import "./admin.css";
+
+// Every /admin/* route re-runs on the server (no static caching of gated pages).
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "BoostMySkills Admin",
+  robots: { index: false, follow: false },
+};
+
+export default async function AdminLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  // Server-side gate for the whole admin area. Anonymous/learner users are
+  // redirected to /forbidden before any admin markup is produced.
+  await requireAdmin();
+  return <div className="admin-shell">{children}</div>;
+}
