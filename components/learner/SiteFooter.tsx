@@ -1,49 +1,41 @@
-import Link from "next/link";
+import { LinkedInIcon } from "./icons";
 
+// Structure mirrors res4city-theme footer.html:
+// logo | Self-Assessment/Privacy/Cookie/Terms | Our projects | Get in touch.
 export default function SiteFooter() {
   return (
-    <footer className="site-footer">
-      <div className="container footer-grid">
-        <div>
-          <div className="footer-brand">
-            bo<span style={{ color: "var(--green)" }}>o</span>st my ski
-            <span style={{ color: "#6d5ae6" }}>ll</span>s
-          </div>
-          <p className="footer-note">
-            Fully funded courses to become a leader in sustainability.
-          </p>
+    <div className="wrapper-footer">
+      <footer className="footer">
+        <div className="logo_social_media_container">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/logo.png" alt="BoostMySkills" className="r4c-footer-logo" />
         </div>
 
-        <div>
-          <h4>&nbsp;</h4>
-          <ul>
-            <li><a href="#">Self-Assessment</a></li>
-            <li><a href="#">Privacy Policy</a></li>
-            <li><a href="#">Cookie Policy</a></li>
-            <li><a href="#">Terms and Conditions</a></li>
-          </ul>
-        </div>
+        <ul className="footer_items">
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">Self-Assessment</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">Privacy Policy</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">Cookie Policy</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">Terms and Conditions</a></li>
+        </ul>
 
-        <div>
-          <h4>Our projects</h4>
-          <ul>
-            <li><a href="#">RES4CITY</a></li>
-            <li><a href="#">SHERLOCK</a></li>
-            <li><a href="#">COSS</a></li>
-            <li><a href="#">RESSKILL</a></li>
-            <li><a href="#">STREACS</a></li>
-          </ul>
-        </div>
+        <ul className="footer_items">
+          <li className="footer_list_item"><p className="footer_heading">Our projects</p></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">RES4CITY</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">SHERLOCK</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">COSS</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">RESSKILL</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">STREACS</a></li>
+        </ul>
 
-        <div>
-          <h4>Get in touch</h4>
-          <ul>
-            <li><a href="#">Contact Us</a></li>
-            <li><a href="#">About us</a></li>
-            <li><Link href="/courses">Catalogue</Link></li>
-          </ul>
-        </div>
-      </div>
-    </footer>
+        <ul className="footer_items">
+          <li className="footer_list_item"><p className="footer_heading">Get in touch</p></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">Contact Us</a></li>
+          <li className="footer_list_item"><a href="#" className="footer_list_item_link">About us</a></li>
+          <li className="footer_list_item">
+            <a href="#" className="social_media_icon" aria-label="LinkedIn"><LinkedInIcon size={24} /></a>
+          </li>
+        </ul>
+      </footer>
+    </div>
   );
 }

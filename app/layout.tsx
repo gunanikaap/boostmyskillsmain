@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
-import { Poppins } from "next/font/google";
+import { Urbanist } from "next/font/google";
 import "./globals.css";
 import SiteHeader from "@/components/learner/SiteHeader";
 import SiteFooter from "@/components/learner/SiteFooter";
+import { HeaderCourseProvider } from "@/components/learner/HeaderCourse";
 
-const poppins = Poppins({
+// Urbanist is the exact typeface used by the live BoostMySkills theme
+// ($font-family-sans-serif: 'Urbanist' in res4city-theme _variables.scss).
+const urbanist = Urbanist({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-poppins",
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-urbanist",
   display: "swap",
 });
 
@@ -21,11 +24,13 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={poppins.variable}>
+    <html lang="en" className={urbanist.variable}>
       <body>
-        <SiteHeader />
-        <main>{children}</main>
-        <SiteFooter />
+        <HeaderCourseProvider>
+          <SiteHeader />
+          <main>{children}</main>
+          <SiteFooter />
+        </HeaderCourseProvider>
       </body>
     </html>
   );

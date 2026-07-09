@@ -60,7 +60,7 @@ VALUES
    'This micro-credential explores advanced approaches to designing sustainable, low-carbon cities. Learners examine energy analysis, decarbonisation of thermal energy, and resilient urban systems through applied, project-based work.',
    'On completion, learners can analyse urban energy demand, evaluate decarbonisation strategies, and design resilient built environments that reduce emissions and improve quality of life.',
    'Up to 15hrs per week for 5 weeks',
-   NULL,
+   '/assets/courses/mc01.jpg',
    'published', 'visible', 1, now()),
 
   -- MC02: draft + visible  -> MUST NOT appear (not published)
@@ -108,7 +108,7 @@ VALUES
    'MP1 | RES4CITY',
    'RES4CITY Consortium', 'MP1', 'RES4CITY',
    'A micro-programme aggregating micro-credentials on sustainable energy technologies for cities.',
-   NULL, 'published', 'visible', 1, now()),
+   '/assets/programs/mp1.jpg', 'published', 'visible', 1, now()),
 
   -- MP2: draft + hidden -> MUST NOT appear in /programs
   ('b0000000-0000-0000-0000-000000000002', 'programme',
