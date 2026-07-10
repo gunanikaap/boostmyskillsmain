@@ -1,8 +1,12 @@
 import { cache } from "react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPublishedCredentialBySlug } from "@/lib/db/content";
+import { getCurrentUser } from "@/lib/auth/getCurrentUser";
+import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import { SetHeaderCourse } from "@/components/learner/HeaderCourse";
+import { enrolInCredentialAction } from "./actions";
 import {
   ArrowRight,
   InfoIcon,
@@ -36,14 +40,21 @@ export async function generateMetadata({
 // Layout mirrors res4city courseware/course_about.html + course_template_about_sidebar.html.
 export default async function CourseDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ enrol?: string }>;
 }) {
   const { slug } = await params;
   const course = await loadCourse(slug);
 
   // Draft / hidden / ancestor-hidden credentials resolve to null -> 404.
   if (!course) notFound();
+
+  // Enrolment state — the acting user is derived server-side (never from the client).
+  const user = await getCurrentUser();
+  const enrolled = user ? await isUserEnrolledInCredential(user.id, course.id) : false;
+  const enrolFeedback = (await searchParams).enrol;
 
   const codeLabel = [course.code, course.project_code].filter(Boolean).join(" | ");
   const byline = course.subtitle
@@ -72,10 +83,41 @@ export default async function CourseDetailPage({
             <h1 className="course_header_h1">{course.title}</h1>
             {byline ? <div className="course_by_university">{byline}</div> : null}
             <div className="course_main_cta">
-              <a href="#" className="course_not_enrolle_btn">
-                Enrol
-                <ArrowRight size={16} />
-              </a>
+              {enrolled ? (
+                <span
+                  className="course_not_enrolle_btn"
+                  data-state="enrolled"
+                  aria-live="polite"
+                >
+                  You&rsquo;re enrolled
+                  <Link href="/account/learning" className="cta-secondary-link">
+                    Go to My learning
+                    <ArrowRight size={16} />
+                  </Link>
+                </span>
+              ) : user ? (
+                <form action={enrolInCredentialAction}>
+                  <input type="hidden" name="slug" value={course.slug} />
+                  <button type="submit" className="course_not_enrolle_btn">
+                    Register for free
+                    <ArrowRight size={16} />
+                  </button>
+                </form>
+              ) : (
+                <Link
+                  href="/local-auth"
+                  className="course_not_enrolle_btn"
+                  aria-label="Sign in to register for this micro-credential"
+                >
+                  Sign in to register
+                  <ArrowRight size={16} />
+                </Link>
+              )}
+              {enrolFeedback === "error" ? (
+                <p className="cta-feedback" role="alert">
+                  Sorry, we couldn&rsquo;t complete that just now. Please try again.
+                </p>
+              ) : null}
               {/* Social share placeholders (no behaviour on Day 1). */}
               <div className="social-sharing">
                 <a href="#" aria-label="Share on Twitter"><TwitterIcon size={18} /></a>

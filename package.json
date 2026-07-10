@@ -15,10 +15,23 @@
     "migrate": "node --env-file=.env.local scripts/migrate.mjs",
     "seed": "node --env-file=.env.local scripts/seed.mjs",
     "seed:redirects": "node --env-file=.env.local scripts/seed-redirects.mjs",
+    "seed:day3": "node --env-file=.env.local scripts/seed-day3.mjs",
     "test": "node --env-file=.env.local tests/visibility.check.mjs",
     "test:auth": "node --env-file=.env.local tests/admin-guard.check.mjs",
     "test:redirects": "node --env-file=.env.local tests/redirects.check.mjs",
-    "test:all": "npm run test && npm run test:auth && npm run test:redirects",
+    "test:hierarchy": "node --env-file=.env.local tests/hierarchy.check.mjs",
+    "test:enroll": "node --env-file=.env.local tests/enrollment.check.mjs",
+    "test:progress": "node --env-file=.env.local tests/progress.check.mjs",
+    "test:storage": "node tests/storage.check.mjs",
+    "test:all": "npm run test && npm run test:auth && npm run test:redirects && npm run test:hierarchy && npm run test:enroll && npm run test:progress && npm run test:storage",
+    "itest:enroll": "node --env-file=.env.local --import tsx tests/integration/enrollment.itest.mts",
+    "itest:progress": "node --env-file=.env.local --import tsx tests/integration/progress.itest.mts",
+    "itest:storage": "node --env-file=.env.local --import tsx tests/integration/storage.itest.mts",
+    "itest:action": "node --env-file=.env.local --import tsx tests/integration/action.itest.mts",
+    "itest:profile": "node --env-file=.env.local --import tsx tests/integration/profile.itest.mts",
+    "itest:migrate": "node --env-file=.env.local --import tsx tests/integration/migrate.itest.mts",
+    "itest": "npm run itest:enroll && npm run itest:progress && npm run itest:storage && npm run itest:action && npm run itest:profile && npm run itest:migrate",
+    "verify:all": "npm run test:all && npm run itest",
     "check": "node --env-file=.env.local tests/visibility.check.mjs"
   },
   "dependencies": {
@@ -28,13 +41,14 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.2.0",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.11.10",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "@eslint/eslintrc": "^3.2.0",
     "eslint": "^9.18.0",
     "eslint-config-next": "^15.4.0",
+    "tsx": "^4.23.0",
     "typescript": "^5.7.0"
   }
 }

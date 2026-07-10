@@ -1,10 +1,13 @@
 // scripts/migrate.mjs
 // Applies db/migrations/*.sql in ascending order, tracked in schema_migrations.
+// The RUNNER owns the transaction: each migration's normalized body and its
+// schema_migrations insert commit atomically (see scripts/migrateCore.mjs).
 // Run with: node --env-file=.env.local scripts/migrate.mjs
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import pg from "pg";
+import { applyMigration } from "./migrateCore.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(__dirname, "..", "db", "migrations");
@@ -44,13 +47,11 @@ async function main() {
     const sql = await readFile(join(migrationsDir, file), "utf8");
     console.log(`> apply  ${file}`);
     try {
-      await client.query("BEGIN");
-      await client.query(sql);
-      await client.query("INSERT INTO schema_migrations (filename) VALUES ($1)", [file]);
-      await client.query("COMMIT");
+      // Runner-owned atomic apply: normalized body + schema_migrations insert
+      // commit/roll back together on one client.
+      await applyMigration(client, file, sql);
       count++;
     } catch (err) {
-      await client.query("ROLLBACK");
       console.error(`FAILED on ${file}:\n${err.message}`);
       process.exit(1);
     }

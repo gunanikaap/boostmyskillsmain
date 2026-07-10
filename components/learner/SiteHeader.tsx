@@ -40,6 +40,9 @@ export default function SiteHeader() {
               </Link>
             </div>
           </div>
+          <Link href="/account/learning" className="nav-trigger">
+            My learning
+          </Link>
         </nav>
 
         <div className="header-actions">

@@ -27,3 +27,6 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# local object storage (Day 3 storage adapter — dev/test objects only)
+/.local-storage/

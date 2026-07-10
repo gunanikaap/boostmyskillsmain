@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ProgrammeDetail } from "@/lib/db/content";
 import MediaPlaceholder from "./MediaPlaceholder";
 import { ArrowRight } from "./icons";
@@ -6,14 +7,17 @@ import { ArrowRight } from "./icons";
 // image_wrapper > card_body(title, code, "Includes...", list) > Enrol button.
 export default function ProgramCard({ programme }: { programme: ProgrammeDetail }) {
   const codeLabel = [programme.code, programme.project_code].filter(Boolean).join(" | ");
+  const href = `/programs/${programme.slug}`;
 
   return (
     <article className="card program-card" aria-label={programme.title}>
-      <div className="image_wrapper">
+      <Link href={href} className="image_wrapper" aria-hidden="true" tabIndex={-1}>
         <MediaPlaceholder bannerUrl={programme.banner_url} alt={programme.title} />
-      </div>
+      </Link>
       <div className="card_body">
-        <h4 className="card_header">{programme.title}</h4>
+        <h4 className="card_header">
+          <Link href={href}>{programme.title}</Link>
+        </h4>
         {codeLabel ? <p className="card_detail_header code-line">{codeLabel}</p> : null}
 
         {programme.credentials.length > 0 ? (
@@ -32,10 +36,10 @@ export default function ProgramCard({ programme }: { programme: ProgrammeDetail 
         )}
 
         <div className="program-card-btns">
-          <a href="#" className="pill">
-            Enrol
+          <Link href={href} className="pill">
+            View &amp; register
             <ArrowRight size={16} />
-          </a>
+          </Link>
         </div>
       </div>
     </article>
