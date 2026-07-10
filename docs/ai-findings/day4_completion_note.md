@@ -1,12 +1,30 @@
 # Day 4 — Completion Note
 
-**Date:** 2026-07-10
+> **Status: Day 4 fixes complete; independent Codex re-review pending.** The first
+> independent Codex review returned **NO-GO** (3×P2, 2×P3). All five findings are
+> now fixed on this branch (see §18). Day 4 is NOT declared fully approved until
+> Codex issues GO on the re-review.
+
+**Date:** 2026-07-10 (implementation); 2026-07-10 (Codex fixes)
 **Repository path:** `D:\boostmyskillsmain\Application` (the app checkout; root `D:\boostmyskillsmain` is not a git repo)
 **Branch:** `day4-player-mcq-olx-smoke`
 **Base commit:** `a623680004f1824b0fcac635d45b369750c65e4c` ("Fix auth-aware header and catalogue enrol actions", the approved post-Day-3 cleanup HEAD)
-**Day 4 implementation commit:** `d193e08dbe4fac13c8e8728c266004758f0685c1`
-**Documentation follow-up commit:** `this documentation commit (HEAD after the doc-only follow-up; see final report)`
-**Tag:** `day4-player-mcq-olx-smoke` → `the documentation follow-up commit (this note's commit)`
+
+**Commit history for Day 4**
+
+| Purpose | Commit SHA |
+| --- | --- |
+| Day 4 implementation | `d193e08dbe4fac13c8e8728c266004758f0685c1` |
+| Day 4 documentation (original) | `261c40c1a3f3f9db44db065dd989477f62d68469` |
+| Record Codex review (verbatim) | `36584e235a10df841b9a2429aa74bcbab3bf24c2` |
+| Fix Day 4 Codex review findings | `6b750c583a31eb48e1eca317d76dafb6ad6aa079` |
+| Document Day 4 Codex fixes (this note) | obtained from `git log` — a commit cannot contain its own SHA |
+
+**Original Day 4 tag (UNCHANGED):** `day4-player-mcq-olx-smoke` → annotated tag object
+`4c24ee2e963ed825bb2140a2f4a28588693bc610`, peeled target
+`261c40c1a3f3f9db44db065dd989477f62d68469` (the pre-fix, pre-re-review state). The tag was **not**
+moved, deleted, or overwritten during the fix pass, and **no new/superseding milestone tag** was created —
+a reviewed milestone tag will only be considered after Codex issues GO.
 
 **Relevant prior-day markers**
 
@@ -18,6 +36,7 @@
 | post-day3 cleanup (base) | `a623680` | Approved base for Day 4 |
 
 Latest applicable Day 3 Codex verdict: **GO** (`day3_codex_rereview.md` and `post_day3_cleanup_codex_review.md`).
+Day 4 Codex verdict: **NO-GO** (`day4_codex_review.md`) → fixes applied, re-review pending.
 
 ---
 
@@ -250,6 +269,47 @@ cloud credentials are required by any Day 4 code or test.
 ## 17. Commit & tag
 
 - Day 4 implementation commit: `d193e08dbe4fac13c8e8728c266004758f0685c1` — message `Day 4 learner player MCQ scoring and OLX smoke`.
-- Documentation follow-up commit: `this documentation commit (HEAD after the doc-only follow-up; see final report)` — message `Document Day 4 completion` (records the impl
-  hash + final verification/demo results in this note).
-- Tag `day4-player-mcq-olx-smoke` → `the documentation follow-up commit (this note's commit)`. Nothing was pushed.
+- Day 4 documentation commit (original): `261c40c1a3f3f9db44db065dd989477f62d68469` — message `Document Day 4 completion`.
+- Original tag `day4-player-mcq-olx-smoke` → annotated object `4c24ee2e963ed825bb2140a2f4a28588693bc610`,
+  peeled target `261c40c1a3f3f9db44db065dd989477f62d68469`. Nothing was pushed. (The exact SHA of the
+  commit that contains *this* note is read from `git log`, never embedded in the note itself.)
+
+## 18. Codex review + fixes (D4-CODEX-001…005)
+
+**Initial Codex verdict:** NO-GO — P0=0, P1=0, P2=3, P3=2. Review recorded verbatim in
+`docs/ai-findings/day4_codex_review.md` (commit `36584e235a10df841b9a2429aa74bcbab3bf24c2`).
+**Fix implementation commit:** `6b750c583a31eb48e1eca317d76dafb6ad6aa079` — `Fix Day 4 Codex review findings`.
+
+| Finding | Sev | Resolution | Regression test |
+| --- | --- | --- | --- |
+| D4-CODEX-001 | P2 | `getUnitForLearner`/`markUnitOpened`/`markReadingOrVideoComplete`/`submitMcqAttempt` now take `credentialSlug`; the unit's credential ancestor must equal the slug's resolved credential (`resolveVisibleCredentialIdBySlug`), else `credential_mismatch` — no render, no progress/attempt write. Actions redirect denials to `/account/learning` (never reveal the unit's real credential). | `tests/integration/player-binding.itest.mts` (16 checks: learner enrolled in A+B cannot open/complete/submit B under A's slug; no progress/attempt written; A-only case; valid B still works) |
+| D4-CODEX-002 | P2 | Strict `XMLValidator` (fast-xml-parser@4) gate before block classification; malformed XML is recorded + skipped (never counted as a block), flips the sample to `ok:false`, and `olx:smoke` gains a "no malformed XML" assertion so it exits non-zero. DTD/`<!ENTITY>` rejected up front (XXE). | `tests/olx-parser.check.mts` (truncated/mismatched/no-root/broken-nest/decoy MCQ, DTD, malformed course.xml, valid still parses, unsupported preserved) |
+| D4-CODEX-003 | P2 | Day 4 seed rewritten as an atomic plpgsql block: prerequisite asserts (credential once by id+slug, section/subsection/unit hierarchy, 3 distinct correctly-typed units) + `GET DIAGNOSTICS ROW_COUNT=1` per update + post-update payload verification; runner also verifies exactly 3 payloads. Missing prerequisites RAISE → non-zero, no partial update. Idempotent on the valid path. | `tests/integration/seed-day4.itest.mts` (isolated schema: missing units fails; valid path attaches 3; idempotent re-run; missing credential fails; no partial update) |
+| D4-CODEX-004 | P3 | `extractYouTubeId` honours `v` only when `pathname === '/watch'`; `/channel`, `/playlist`, `/results`, `/user`, `/@handle`, bare host, host-suffix and userinfo attacks rejected; `youtu.be` limited to a single path segment. | new rejection cases in `tests/youtube.check.mjs` |
+| D4-CODEX-005 | P3 | This note now records concrete SHAs (implementation/documentation/review/fix), the original tag target, the NO-GO→fixes-pending status, and states the tag was not moved and no new milestone tag was created. The note's own commit SHA is read from Git history, not self-referenced. | n/a (documentation) |
+
+**Dependency added:** `fast-xml-parser@^4` (4.5.7) — smallest maintained strict XML validator; adds only
+`fast-xml-parser` + `strnum` to the lockfile. Used solely by the OLX smoke parser.
+
+**Commands rerun after the fixes (all PASS unless noted):** `npm run typecheck`, `npm run lint`,
+`npm run migrate` (001/002/003 idempotent), `npm run seed:all`, `npm run test:all`, `npm run itest`,
+`npm run test:reading`, `npm run test:youtube`, `npm run test:olx-map`, `npm run test:olx-parser`,
+`npm run itest:player` (20), `npm run itest:mcq` (23), `npm run itest:binding` (16),
+`npm run itest:seed-day4` (15), `npm run olx:smoke` (6 incl. no-malformed), `npm run storage:smoke` (17),
+`npm run build`, `npm run verify:all` (aggregate). One FAIL-THEN-FIXED during test authoring: the initial
+`player-binding` test errored in teardown (cross-fixture enrolment referenced a node under
+`ON DELETE RESTRICT`); fixed by clearing all involved users' attempts/progress/enrolments before
+per-fixture cleanup — all 16 checks then passed.
+
+**Live adversarial verification (clean dev server, port 3132):** enrolled learner's MCQ unit renders
+`200` with **no** `correct_option_ids` in the HTML; reading unit `200`; a bogus/non-existent unit id under
+a valid slug returns a safe `307` redirect to the first accessible unit (not `200` content, not `500`);
+anonymous `307`→`/local-auth`. Note: an earlier attempt hit `500`s from a **pre-existing prior-session
+dev server on port 3000** that shares the `.next` build cache and was failing under memory pressure
+(`Array buffer allocation failed` / `MODULE_NOT_FOUND`); a fresh isolated dev server rendered everything
+correctly, confirming the 500s were environmental, not a code defect. The HTTP-layer cross-credential
+case is covered authoritatively by `itest:binding` against the real DB (the pages/actions call the same
+bound services).
+
+**Re-review status:** Pending Codex re-review of `261c40c…HEAD`. The original tag remains at the pre-fix
+state and no superseding milestone tag was created.
