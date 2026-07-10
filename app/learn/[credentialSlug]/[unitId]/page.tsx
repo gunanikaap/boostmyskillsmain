@@ -35,9 +35,12 @@ export default async function LearnUnitPage({
   const player = await getCredentialPlayer(user.id, credentialSlug);
   if (!player) redirect(`/courses/${encodeURIComponent(credentialSlug)}`);
 
-  // Full per-unit authorization (visibility + ancestry + enrolment). A unit that
-  // is not accessible sends the learner to the first accessible unit.
-  const access = await getUnitForLearner(user.id, unitId);
+  // Full per-unit authorization, INCLUDING the route-credential/unit binding
+  // (D4-CODEX-001): a unit that belongs to a DIFFERENT credential the learner
+  // also happens to be enrolled in yields `credential_mismatch` here, so it is
+  // never rendered under this credential's player. Any inaccessible/mismatched
+  // unit sends the learner to the first accessible unit of THIS credential.
+  const access = await getUnitForLearner(user.id, credentialSlug, unitId);
   if (!access.ok) {
     if (player.orderedUnitIds.length > 0) {
       redirect(`/learn/${encodeURIComponent(credentialSlug)}/${player.orderedUnitIds[0]}`);
@@ -47,7 +50,7 @@ export default async function LearnUnitPage({
   const unit = access.unit;
 
   // Opening a unit records in_progress (never downgrades a completed unit).
-  await markUnitOpened(user.id, unitId);
+  await markUnitOpened(user.id, credentialSlug, unitId);
 
   // Locate this unit in the nav tree for its title / status / prev-next.
   const flatUnits = player.sections.flatMap((s) =>

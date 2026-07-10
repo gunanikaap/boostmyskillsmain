@@ -43,16 +43,22 @@ export function extractYouTubeId(input: unknown): string | null {
   const host = url.hostname.toLowerCase();
   if (!ALLOWED_HOSTS.has(host)) return null;
 
-  // youtu.be/<id>
+  // youtu.be/<id> — the id is the (only) path segment.
   if (host === "youtu.be") {
-    const id = url.pathname.slice(1).split("/")[0];
-    return VIDEO_ID_RE.test(id) ? id : null;
+    const segs = url.pathname.split("/").filter(Boolean);
+    return segs.length === 1 && VIDEO_ID_RE.test(segs[0]) ? segs[0] : null;
   }
-  // youtube.com/watch?v=<id>
-  const v = url.searchParams.get("v");
-  if (v && VIDEO_ID_RE.test(v)) return v;
-  // youtube.com/embed/<id> or /v/<id> or /shorts/<id>
-  const m = url.pathname.match(/^\/(?:embed|v|shorts)\/([A-Za-z0-9_-]{11})/);
+
+  // D4-CODEX-004: the `v` parameter is ONLY honoured on the /watch path. A
+  // channel/playlist/results/user/@handle page that merely carries `?v=<id>` is
+  // NOT a watch URL and must be rejected, even though the id looks valid.
+  if (url.pathname === "/watch") {
+    const v = url.searchParams.get("v");
+    return v && VIDEO_ID_RE.test(v) ? v : null;
+  }
+
+  // Explicit single-segment video paths: /embed/<id>, /v/<id>, /shorts/<id>.
+  const m = url.pathname.match(/^\/(?:embed|v|shorts)\/([A-Za-z0-9_-]{11})\/?$/);
   if (m) return m[1];
 
   return null;

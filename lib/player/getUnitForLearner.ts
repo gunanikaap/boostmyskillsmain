@@ -16,6 +16,7 @@ import type { Queryable } from "@/lib/db/tx";
 import {
   getCredentialAncestorId,
   isNodeEffectivelyVisible,
+  VISIBLE_CTE,
 } from "@/lib/content/visibility";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import {
@@ -37,6 +38,7 @@ export type UnitAccessError =
   | "wrong_node_type"
   | "not_visible"
   | "no_credential"
+  | "credential_mismatch"
   | "not_enrolled";
 
 interface UnitRow {
@@ -72,12 +74,37 @@ async function loadUnitRow(unitId: string, db: Queryable): Promise<UnitRow | nul
   return rows[0] ?? null;
 }
 
+/** The effectively-visible credential id for a slug, or null. Server-authoritative. */
+export async function resolveVisibleCredentialIdBySlug(
+  credentialSlug: string,
+  db: Queryable = { query },
+): Promise<string | null> {
+  const rows = await db.query<{ id: string }>(
+    `${VISIBLE_CTE}
+     SELECT cn.id
+       FROM content_nodes cn
+       JOIN effective_visibility ev ON ev.node_id = cn.id
+      WHERE cn.node_type = 'credential' AND cn.slug = $1
+      LIMIT 1`,
+    [credentialSlug],
+  );
+  return rows[0]?.id ?? null;
+}
+
 /**
  * Resolve a unit for a learner with full authorization. Returns a learner-safe
  * unit or a typed error code (never throws for the expected denial paths).
+ *
+ * SECURITY (D4-CODEX-001): the caller supplies the ROUTE credential slug. The
+ * unit's own credential ancestor must equal the credential that slug resolves
+ * to — otherwise a learner enrolled in both credential A and B could open
+ * `/learn/<A>/<unit-of-B>`. A client-supplied slug is never trusted on its own;
+ * it is re-resolved to a credential id server-side and compared to the unit's
+ * real ancestry.
  */
 export async function getUnitForLearner(
   userId: string,
+  credentialSlug: string,
   unitId: string,
   db: Queryable = { query },
 ): Promise<UnitAccessResult> {
@@ -90,6 +117,13 @@ export async function getUnitForLearner(
 
   const credentialId = await getCredentialAncestorId(unitId, db);
   if (!credentialId) return { ok: false, code: "no_credential" };
+
+  // The unit must belong to the credential named in the route (not merely to
+  // SOME credential the learner is enrolled in).
+  const requestedCredentialId = await resolveVisibleCredentialIdBySlug(credentialSlug, db);
+  if (!requestedCredentialId || requestedCredentialId !== credentialId) {
+    return { ok: false, code: "credential_mismatch" };
+  }
 
   if (!(await isUserEnrolledInCredential(userId, credentialId, db))) {
     return { ok: false, code: "not_enrolled" };

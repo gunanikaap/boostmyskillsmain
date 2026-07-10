@@ -19,7 +19,14 @@ export async function markCompleteAction(formData: FormData): Promise<void> {
   const user = await getCurrentUser();
   if (!user) redirect("/local-auth");
 
-  await markReadingOrVideoComplete(user.id, unitId);
+  // The service re-validates that unitId belongs to credentialSlug (D4-CODEX-001)
+  // and refuses to write on mismatch.
+  const res = await markReadingOrVideoComplete(user.id, credentialSlug, unitId);
+  if (!res.ok) {
+    // Authorization/binding failure: never redirect back to a (possibly spoofed)
+    // unit URL or reveal the unit's real credential.
+    redirect("/account/learning");
+  }
   revalidatePath(`/learn/${credentialSlug}`);
   revalidatePath(`/learn/${credentialSlug}/${unitId}`);
   revalidatePath("/account/learning");
@@ -46,7 +53,16 @@ export async function submitMcqAction(formData: FormData): Promise<void> {
     }
   }
 
-  const res = await submitMcqAttempt(user.id, unitId, answers);
+  // The service re-validates that unitId belongs to credentialSlug (D4-CODEX-001)
+  // and refuses to grade/store/write on mismatch.
+  const res = await submitMcqAttempt(user.id, credentialSlug, unitId, answers);
+
+  // Authorization/binding failures must not redirect back to a spoofed unit URL
+  // or reveal the unit's real credential. Only legitimate same-credential
+  // outcomes (graded, attempt limit) are surfaced on the unit page.
+  if (!res.ok && res.code !== "attempt_limit_reached") {
+    redirect("/account/learning");
+  }
   revalidatePath(`/learn/${credentialSlug}`);
   revalidatePath(`/learn/${credentialSlug}/${unitId}`);
   revalidatePath("/account/learning");

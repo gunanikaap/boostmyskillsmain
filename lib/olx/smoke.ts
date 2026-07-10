@@ -65,10 +65,12 @@ export function smokeOne(name: string, filePath: string): SmokeSample {
         problems: 0,
         mcqProblems: 0,
         unsupported: 0,
+        malformed: 0,
       },
       videos: [],
       problems: [],
       unsupported: [],
+      malformed: [],
       staticPdfRefs: [],
       staticRefs: [],
     };

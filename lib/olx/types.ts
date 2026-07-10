@@ -45,6 +45,13 @@ export interface OlxUnsupportedBlock {
   ref: string;
 }
 
+export interface OlxMalformedEntry {
+  /** Archive-relative path of the malformed XML entry. */
+  path: string;
+  /** Safe, human-readable well-formedness error (no local secrets). */
+  error: string;
+}
+
 export interface OlxParseResult {
   sampleName: string;
   ok: boolean;
@@ -64,11 +71,15 @@ export interface OlxParseResult {
     problems: number;
     mcqProblems: number;
     unsupported: number;
+    /** Count of `.xml` block entries that failed strict well-formedness. */
+    malformed: number;
   };
 
   videos: OlxVideoSummary[];
   problems: OlxProblemSummary[];
   unsupported: OlxUnsupportedBlock[];
+  /** Malformed XML entries (never classified as a valid block). */
+  malformed: OlxMalformedEntry[];
 
   /** `/static/*.pdf` (and other /static/*) references found in html/problem bodies. */
   staticPdfRefs: string[];

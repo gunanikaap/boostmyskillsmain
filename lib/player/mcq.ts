@@ -20,6 +20,7 @@ import {
 } from "@/lib/content/visibility";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import { markUnitProgress } from "@/lib/progress/progress";
+import { resolveVisibleCredentialIdBySlug } from "./getUnitForLearner";
 import { gradeMcqAttemptOnServer } from "./grade";
 import { normaliseSubmittedAnswers, readMcqContent, readUnitType } from "./unitContent";
 import type { GradeResult, McqContent } from "./types";
@@ -29,6 +30,7 @@ export type McqSubmitError =
   | "wrong_node_type"
   | "not_visible"
   | "no_credential"
+  | "credential_mismatch"
   | "not_enrolled"
   | "no_questions"
   | "attempt_limit_reached";
@@ -128,6 +130,7 @@ export async function getRemainingAttempts(
  */
 export async function submitMcqAttempt(
   userId: string,
+  credentialSlug: string,
   unitId: string,
   rawAnswers: unknown,
 ): Promise<McqSubmitResult> {
@@ -145,6 +148,14 @@ export async function submitMcqAttempt(
 
     const credentialId = await getCredentialAncestorId(unitId, tx);
     if (!credentialId) return { ok: false, code: "no_credential" as const };
+
+    // The unit must belong to the credential named in the route (D4-CODEX-001).
+    // Reject BEFORE any attempt insert or progress write.
+    const requestedCredentialId = await resolveVisibleCredentialIdBySlug(credentialSlug, tx);
+    if (!requestedCredentialId || requestedCredentialId !== credentialId) {
+      return { ok: false, code: "credential_mismatch" as const };
+    }
+
     if (!(await isUserEnrolledInCredential(userId, credentialId, tx))) {
       return { ok: false, code: "not_enrolled" as const };
     }

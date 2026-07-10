@@ -20,6 +20,7 @@ export type MarkCompleteError =
   | "wrong_node_type"
   | "not_visible"
   | "no_credential"
+  | "credential_mismatch"
   | "not_enrolled"
   | "not_completable";
 
@@ -30,9 +31,14 @@ export type MarkCompleteResult = { ok: true } | { ok: false; code: MarkCompleteE
  * when none exists — it NEVER downgrades a `completed` unit and never touches
  * another learner's rows. Requires the unit to be accessible to this learner.
  */
-export async function markUnitOpened(userId: string, unitId: string): Promise<void> {
-  const access = await getUnitForLearner(userId, unitId);
-  if (!access.ok) return; // silently no-op on inaccessible units
+export async function markUnitOpened(
+  userId: string,
+  credentialSlug: string,
+  unitId: string,
+): Promise<void> {
+  // Full authorization INCLUDING the route-credential/unit binding (D4-CODEX-001).
+  const access = await getUnitForLearner(userId, credentialSlug, unitId);
+  if (!access.ok) return; // silently no-op on inaccessible / mismatched units
   await query(
     `INSERT INTO progress_records (user_id, node_id, status, completion)
      VALUES ($1, $2, 'in_progress', 0.5)
@@ -44,9 +50,13 @@ export async function markUnitOpened(userId: string, unitId: string): Promise<vo
 /** "Mark complete" for a reading or video unit (idempotent). */
 export async function markReadingOrVideoComplete(
   userId: string,
+  credentialSlug: string,
   unitId: string,
 ): Promise<MarkCompleteResult> {
-  const access = await getUnitForLearner(userId, unitId);
+  // Rejects (before any write) when the unit does not belong to the requested
+  // credential slug, even if the learner is enrolled in the unit's real
+  // credential (D4-CODEX-001).
+  const access = await getUnitForLearner(userId, credentialSlug, unitId);
   if (!access.ok) return { ok: false, code: access.code };
   if (access.unit.unitType !== "reading" && access.unit.unitType !== "video") {
     return { ok: false, code: "not_completable" };

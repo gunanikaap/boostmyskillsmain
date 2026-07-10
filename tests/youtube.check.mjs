@@ -38,6 +38,19 @@ check("null rejected", extractYouTubeId(null) === null);
 check("embed URL null for invalid", youTubeEmbedUrl("https://vimeo.com/1") === null);
 check("isValidYouTube false for iframe", !isValidYouTube('<iframe src="x"></iframe>'));
 
+console.log("The `v` parameter is honoured ONLY on /watch (D4-CODEX-004):");
+check("channel URL with ?v= rejected", extractYouTubeId("https://www.youtube.com/channel/UCabcdef?v=80oaiSnybPc") === null);
+check("playlist URL with &v= rejected", extractYouTubeId("https://www.youtube.com/playlist?list=PL12345678901&v=80oaiSnybPc") === null);
+check("results URL with &v= rejected", extractYouTubeId("https://www.youtube.com/results?search_query=x&v=80oaiSnybPc") === null);
+check("user URL with ?v= rejected", extractYouTubeId("https://www.youtube.com/user/someone?v=80oaiSnybPc") === null);
+check("@handle URL with ?v= rejected", extractYouTubeId("https://www.youtube.com/@handle?v=80oaiSnybPc") === null);
+check("bare host with ?v= (no /watch) rejected", extractYouTubeId("https://www.youtube.com/?v=80oaiSnybPc") === null);
+check("host-suffix attack rejected", extractYouTubeId("https://youtube.com.evil.example/watch?v=80oaiSnybPc") === null);
+check("userinfo attack rejected", extractYouTubeId("https://youtube.com@evil.example/watch?v=80oaiSnybPc") === null);
+check("proper /watch?v= still accepted", extractYouTubeId("https://www.youtube.com/watch?v=80oaiSnybPc") === "80oaiSnybPc");
+check("youtu.be with extra path segment rejected", extractYouTubeId("https://youtu.be/80oaiSnybPc/extra") === null);
+check("embed path still accepted", extractYouTubeId("https://www.youtube.com/embed/80oaiSnybPc") === "80oaiSnybPc");
+
 console.log("");
 if (failures > 0) {
   console.error(`${failures} youtube check(s) FAILED.`);

@@ -39,6 +39,9 @@ function sampleSection(s: SmokeSample): string {
         : ""
     }`,
     `- **/static/*.pdf references:** ${s.parsed.staticPdfRefs.length}`,
+    `- **Malformed XML entries:** ${s.parsed.counts.malformed}${
+      s.parsed.malformed.length ? ` (${s.parsed.malformed[0].path}: ${s.parsed.malformed[0].error})` : ""
+    }`,
   ];
   if (s.plannedAssets.length) {
     rows.push("- **Planned storage keys for PDFs:**");
@@ -87,8 +90,9 @@ function buildReport(samples: SmokeSample[], mcqPick: SmokeSample | null, pdfPic
     "",
     "- `.tar.gz` is gunzipped and parsed in memory; nothing is written to disk, so there is no extraction-traversal surface.",
     "- Each tar entry path is validated (`safeEntryPath`): absolute paths, `..`, drive/scheme prefixes and NUL bytes are rejected.",
-    "- XML is inspected with bounded regex extraction; no DTD/external-entity processing and no code execution.",
-    "- Malformed archives / unreadable entries fail safe (`ok:false` + message); unknown blocks become `unsupported` records rather than throwing.",
+    "- Every classified `.xml` block entry is first passed through a STRICT well-formedness gate (`fast-xml-parser` `XMLValidator`, a real parser — not regex). Malformed XML is recorded and SKIPPED, never counted as a valid chapter/vertical/video/html/problem/MCQ, and it flips the sample to `ok:false` so `olx:smoke` exits non-zero (D4-CODEX-002).",
+    "- DTD / `<!ENTITY>` / DOCTYPE documents are rejected before validation (XXE hardening); no external entities are resolved, no network fetch, and no code execution.",
+    "- Well-formed but UNSUPPORTED content (e.g. `discussion` XBlocks) is preserved as `unsupported` placeholder/diagnostic records and does NOT fail the sample. Malformed archives / unreadable entries fail safe (`ok:false` + message).",
     "- Videos are validated through the same `lib/player/youtube` validator used by the player; `/static/*.pdf` refs are mapped through `lib/storage/olxAssetMapping` to private planned keys.",
     "",
     "## Storage/static mapping (linked to Phase 12)",
@@ -127,8 +131,15 @@ function main(): void {
   line(`  Reading sample: ${pdfPick ? pdfPick.name : "(none)"}`);
 
   // Assertions (this script doubles as the OLX smoke test).
+  const malformedSamples = samples.filter((s) => s.parsed.counts.malformed > 0);
   const checks: [string, boolean][] = [
     ["at least one sample parsed OK", samples.some((s) => s.parsed.ok)],
+    // D4-CODEX-002: every discovered archive must be well-formed; a malformed
+    // required sample fails the smoke run (exit non-zero).
+    [
+      "no sample contains malformed XML",
+      malformedSamples.length === 0 && samples.every((s) => s.parsed.ok),
+    ],
     ["a problem/MCQ block detected", (mcqPick?.parsed.counts.mcqProblems ?? 0) > 0],
     ["a Reading/PDF /static reference detected", (pdfPick?.parsed.staticPdfRefs.length ?? 0) > 0],
     ["unsupported block(s) preserved", samples.some((s) => s.parsed.counts.unsupported > 0)],
@@ -139,6 +150,11 @@ function main(): void {
       ) && (pdfPick?.plannedAssets.length ?? 0) > 0,
     ],
   ];
+  if (malformedSamples.length > 0) {
+    for (const s of malformedSamples) {
+      line(`  malformed: ${s.name} -> ${s.parsed.error}`);
+    }
+  }
   line("");
   let failed = 0;
   for (const [name, ok] of checks) {

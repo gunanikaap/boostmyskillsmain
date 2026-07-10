@@ -51,6 +51,19 @@ async function main() {
           : `mcq=${r.has_mcq} (${r.mcq_questions} questions)`;
     console.log(`   ${r.slug}: unit_type=${r.unit_type}, ${payload}`);
   }
+
+  // Runner-side verification (belt-and-suspenders alongside the atomic SQL
+  // assertions, D4-CODEX-003): exactly three payloads — one reading, one video,
+  // one MCQ with >=1 question — must be present, or exit non-zero.
+  const hasReading = rows.some((r) => r.unit_type === "reading" && r.has_reading);
+  const hasVideo = rows.some((r) => r.unit_type === "video" && r.has_video);
+  const hasMcq = rows.some((r) => r.unit_type === "mcq" && r.has_mcq && Number(r.mcq_questions) >= 1);
+  if (rows.length !== 3 || !hasReading || !hasVideo || !hasMcq) {
+    throw new Error(
+      `Day 4 seed verification failed: expected 3 payload units (reading/video/mcq); ` +
+        `got ${rows.length} rows (reading=${hasReading}, video=${hasVideo}, mcq=${hasMcq}).`,
+    );
+  }
 }
 
 main()

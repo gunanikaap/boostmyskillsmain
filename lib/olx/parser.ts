@@ -15,8 +15,10 @@
 // test runner.
 
 import { gunzipSync } from "node:zlib";
+import { XMLValidator } from "fast-xml-parser";
 import { isValidYouTube, extractYouTubeId } from "@/lib/player/youtube";
 import type {
+  OlxMalformedEntry,
   OlxMappingProposal,
   OlxParseResult,
   OlxProblemSummary,
@@ -24,6 +26,31 @@ import type {
   OlxUnsupportedBlock,
   OlxVideoSummary,
 } from "./types";
+
+// Constructs we refuse to even validate: a DTD / DOCTYPE / ENTITY declaration is
+// an XXE vector. We never resolve entities and never process a DTD; a document
+// carrying one is rejected outright before validation.
+const DTD_RE = /<!DOCTYPE|<!ENTITY|<!\[CDATA\[[\s\S]*<!ENTITY/i;
+
+/**
+ * Strict XML well-formedness gate. Uses fast-xml-parser's validator (a real
+ * parser, not a regex) so malformed XML cannot be misclassified as a valid
+ * block. DTD/entity documents are rejected up front (XXE hardening); the
+ * validator itself does not fetch or expand external entities.
+ */
+export function validateXmlWellFormed(
+  xml: string,
+): { ok: true } | { ok: false; error: string } {
+  if (DTD_RE.test(xml)) {
+    return { ok: false, error: "DTD/ENTITY declarations are not allowed" };
+  }
+  const res = XMLValidator.validate(xml, { allowBooleanAttributes: true });
+  if (res === true) return { ok: true };
+  const msg = res?.err?.msg ?? "malformed XML";
+  const lineCol =
+    res?.err?.line != null ? ` (line ${res.err.line}, col ${res.err.col ?? 0})` : "";
+  return { ok: false, error: `${msg}${lineCol}` };
+}
 
 // Block dirs we understand vs. everything else (candidate unsupported blocks).
 const KNOWN_DIRS = new Set([
@@ -202,18 +229,32 @@ export function parseOlx(sampleName: string, entries: OlxTarEntry[]): OlxParseRe
       problems: 0,
       mcqProblems: 0,
       unsupported: 0,
+      malformed: 0,
     },
     videos: [],
     problems: [],
     unsupported: [],
+    malformed: [],
     staticPdfRefs: [],
     staticRefs: [],
   };
+
+  // Block directories whose `.xml` entries we classify and therefore must be
+  // strictly well-formed. `.html` bodies are NOT XML and are not gated here.
+  const CLASSIFIED_DIRS = new Set([
+    "chapter",
+    "sequential",
+    "vertical",
+    "video",
+    "html",
+    "problem",
+  ]);
 
   try {
     const staticRefs = new Set<string>();
     const unsupported: OlxUnsupportedBlock[] = [];
     const unsupportedDirs = new Set<string>();
+    const malformed: OlxMalformedEntry[] = [];
 
     for (const entry of entries) {
       const dir = blockDir(entry.path);
@@ -221,9 +262,21 @@ export function parseOlx(sampleName: string, entries: OlxTarEntry[]): OlxParseRe
       const isHtml = entry.path.endsWith(".html");
       const base = entry.path.split("/").pop() ?? entry.path;
       const urlName = base.replace(/\.(xml|html)$/i, "");
+      const isCourseXml = /(^|\/)course\/course\.xml$/i.test(entry.path);
+
+      // STRICT well-formedness gate (D4-CODEX-002): any classified `.xml` block
+      // entry (or course.xml) that is malformed is recorded and SKIPPED — it is
+      // never counted as a valid chapter/vertical/video/html/problem/MCQ.
+      if (isXml && (isCourseXml || (dir !== null && CLASSIFIED_DIRS.has(dir)))) {
+        const wf = validateXmlWellFormed(text(entry.bytes));
+        if (!wf.ok) {
+          malformed.push({ path: entry.path, error: wf.error });
+          continue; // do not classify malformed XML
+        }
+      }
 
       // Root course.xml -> course id / org.
-      if (/(^|\/)course\/course\.xml$/i.test(entry.path)) {
+      if (isCourseXml) {
         const tag = text(entry.bytes).match(/<course\b[^>]*>/i)?.[0] ?? "";
         result.courseId = attr(tag, "course") ?? result.courseId;
         result.courseOrg = attr(tag, "org") ?? result.courseOrg;
@@ -291,9 +344,23 @@ export function parseOlx(sampleName: string, entries: OlxTarEntry[]): OlxParseRe
     result.counts.units = result.counts.verticals;
     result.unsupported = unsupported;
     result.counts.unsupported = unsupported.length;
+    result.malformed = malformed;
+    result.counts.malformed = malformed.length;
     result.staticRefs = [...staticRefs].sort();
     result.staticPdfRefs = result.staticRefs.filter((r) => /\.pdf(\?|#|$)/i.test(r));
-    result.ok = true;
+
+    // Malformed XML makes the whole sample fail (D4-CODEX-002): the smoke runner
+    // treats ok:false as a failure and exits non-zero. Well-formed but
+    // unsupported content is NOT malformed and does not fail the sample.
+    if (malformed.length > 0) {
+      result.ok = false;
+      const first = malformed[0];
+      result.error =
+        `${malformed.length} malformed XML entr${malformed.length === 1 ? "y" : "ies"}` +
+        ` (e.g. ${first.path}: ${first.error})`;
+    } else {
+      result.ok = true;
+    }
   } catch (err) {
     result.ok = false;
     result.error = err instanceof Error ? err.message : "parse_failed";

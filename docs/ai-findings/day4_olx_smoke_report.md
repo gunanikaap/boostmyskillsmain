@@ -26,6 +26,7 @@ is validated to stay inside the archive root._
 - **Blocks:** video 18, html/reading 6, problem 52 (MCQ 52)
 - **Unsupported blocks:** 0
 - **/static/*.pdf references:** 6
+- **Malformed XML entries:** 0
 - **Planned storage keys for PDFs:**
   - `/static/MC03-S1-Sub1-U4-Reading.pdf` → `courses/sc-mc03/assets/MC03-S1-Sub1-U4-Reading-11b4e39844.pdf` (private)
   - `/static/MC03-S1-Sub2-U4-Reading.pdf` → `courses/sc-mc03/assets/MC03-S1-Sub2-U4-Reading-12c30df706.pdf` (private)
@@ -47,6 +48,7 @@ is validated to stay inside the archive root._
 - **Blocks:** video 31, html/reading 0, problem 59 (MCQ 59)
 - **Unsupported blocks:** 0
 - **/static/*.pdf references:** 0
+- **Malformed XML entries:** 0
 - **Proposed mapping:**
   credential=MC10_RESSKILL, sections=6, subsections=15, units=47 (video 31, reading 0, mcq 59, unsupported 0)
   unsupported strategy: Preserve each unsupported block as a placeholder unit carrying a raw source reference + diagnostic metadata (type + archive path); no execution, no import.
@@ -61,6 +63,7 @@ is validated to stay inside the archive root._
 - **Blocks:** video 12, html/reading 10, problem 23 (MCQ 23)
 - **Unsupported blocks:** 23 (tabs, discussion)
 - **/static/*.pdf references:** 10
+- **Malformed XML entries:** 0
 - **Planned storage keys for PDFs:**
   - `/static/MC36-S1-Sub1-U3.pdf` → `courses/mc36v1/assets/MC36-S1-Sub1-U3-0931641d2b.pdf` (private)
   - `/static/MC36-S1-Sub2-U2.pdf` → `courses/mc36v1/assets/MC36-S1-Sub2-U2-78cfcc93fc.pdf` (private)
@@ -76,8 +79,9 @@ is validated to stay inside the archive root._
 
 - `.tar.gz` is gunzipped and parsed in memory; nothing is written to disk, so there is no extraction-traversal surface.
 - Each tar entry path is validated (`safeEntryPath`): absolute paths, `..`, drive/scheme prefixes and NUL bytes are rejected.
-- XML is inspected with bounded regex extraction; no DTD/external-entity processing and no code execution.
-- Malformed archives / unreadable entries fail safe (`ok:false` + message); unknown blocks become `unsupported` records rather than throwing.
+- Every classified `.xml` block entry is first passed through a STRICT well-formedness gate (`fast-xml-parser` `XMLValidator`, a real parser — not regex). Malformed XML is recorded and SKIPPED, never counted as a valid chapter/vertical/video/html/problem/MCQ, and it flips the sample to `ok:false` so `olx:smoke` exits non-zero (D4-CODEX-002).
+- DTD / `<!ENTITY>` / DOCTYPE documents are rejected before validation (XXE hardening); no external entities are resolved, no network fetch, and no code execution.
+- Well-formed but UNSUPPORTED content (e.g. `discussion` XBlocks) is preserved as `unsupported` placeholder/diagnostic records and does NOT fail the sample. Malformed archives / unreadable entries fail safe (`ok:false` + message).
 - Videos are validated through the same `lib/player/youtube` validator used by the player; `/static/*.pdf` refs are mapped through `lib/storage/olxAssetMapping` to private planned keys.
 
 ## Storage/static mapping (linked to Phase 12)

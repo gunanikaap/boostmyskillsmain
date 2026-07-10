@@ -41,14 +41,14 @@ async function main(): Promise<void> {
     await enrollUserInCredential(fx.learnerId, fx.credentialId);
 
     section("Learner-facing MCQ payload does not expose correct answers:");
-    const access = await getUnitForLearner(fx.learnerId, unitPass);
+    const access = await getUnitForLearner(fx.learnerId, fx.credentialSlug, unitPass);
     check("mcq accessible", access.ok === true);
     if (access.ok) {
       check("serialized safe MCQ has NO answer key", !/correct/i.test(JSON.stringify(access.unit.mcq)));
     }
 
     section("Correct answers pass when percentage meets the pass mark:");
-    const pass = await submitMcqAttempt(fx.learnerId, unitPass, { q1: "a", q2: "a" });
+    const pass = await submitMcqAttempt(fx.learnerId, fx.credentialSlug, unitPass, { q1: "a", q2: "a" });
     check("submit ok", pass.ok === true);
     if (pass.ok) {
       check("percentage 100 (server-computed)", pass.result.percentage === 100);
@@ -72,7 +72,7 @@ async function main(): Promise<void> {
     check("passing MCQ marks the unit complete (progress > 0)", prog.completed >= 1);
 
     section("Client-supplied score/passed/answer-key fields are IGNORED (server grades):");
-    const cheat = await submitMcqAttempt(fx.learnerId, unitFail, {
+    const cheat = await submitMcqAttempt(fx.learnerId, fx.credentialSlug, unitFail, {
       q1: "b", // wrong
       q2: "b", // wrong
       score: 100,
@@ -89,7 +89,7 @@ async function main(): Promise<void> {
     section("Default one-attempt limit is enforced:");
     const remainingAfter = await getRemainingAttempts(fx.learnerId, unitPass);
     check("no attempts remaining after the single attempt", remainingAfter.remaining === 0);
-    const second = await submitMcqAttempt(fx.learnerId, unitPass, { q1: "a", q2: "a" });
+    const second = await submitMcqAttempt(fx.learnerId, fx.credentialSlug, unitPass, { q1: "a", q2: "a" });
     check("second submission blocked (attempt_limit_reached)", second.ok === false && (second as { code: string }).code === "attempt_limit_reached");
     const stillOne = await query<{ n: number }>(
       `SELECT count(*)::int AS n FROM assessment_attempts WHERE user_id = $1 AND node_id = $2`,
@@ -104,8 +104,8 @@ async function main(): Promise<void> {
 
     section("Concurrent duplicate submissions cannot bypass the one-attempt limit:");
     const [r1, r2] = await Promise.all([
-      submitMcqAttempt(fx.learnerId, unitConc, { q1: "a", q2: "a" }),
-      submitMcqAttempt(fx.learnerId, unitConc, { q1: "a", q2: "a" }),
+      submitMcqAttempt(fx.learnerId, fx.credentialSlug, unitConc, { q1: "a", q2: "a" }),
+      submitMcqAttempt(fx.learnerId, fx.credentialSlug, unitConc, { q1: "a", q2: "a" }),
     ]);
     const okCount = [r1, r2].filter((r) => r.ok).length;
     check("exactly one concurrent submission succeeded", okCount === 1);
@@ -116,7 +116,7 @@ async function main(): Promise<void> {
     check("exactly one attempt row despite concurrency", concRows[0]?.n === 1);
 
     section("Non-enrolled learner cannot submit:");
-    const other = await submitMcqAttempt(fx.otherLearnerId, unitPass, { q1: "a", q2: "a" });
+    const other = await submitMcqAttempt(fx.otherLearnerId, fx.credentialSlug, unitPass, { q1: "a", q2: "a" });
     check("non-enrolled submission denied (not_enrolled)", other.ok === false && (other as { code: string }).code === "not_enrolled");
   } finally {
     // assessment_attempts references users/nodes with ON DELETE RESTRICT — clear

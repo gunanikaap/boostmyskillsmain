@@ -43,7 +43,7 @@ async function main(): Promise<void> {
     });
 
     section("Non-enrolled / anonymous learners cannot open enrolled-only content:");
-    const notEnrolled = await getUnitForLearner(fx.learnerId, uReading);
+    const notEnrolled = await getUnitForLearner(fx.learnerId, fx.credentialSlug, uReading);
     check("non-enrolled learner denied (not_enrolled)", notEnrolled.ok === false && notEnrolled.code === "not_enrolled");
     const anonPlayer = await getCredentialPlayer(fx.otherLearnerId, fx.credentialSlug);
     check("non-enrolled learner gets no player tree", anonPlayer === null);
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
     const player = await getCredentialPlayer(fx.learnerId, fx.credentialSlug);
     check("enrolled learner gets a player tree", player !== null);
     check("tree lists 3 eligible units (hidden unit excluded)", player?.orderedUnitIds.length === 3);
-    const readingAccess = await getUnitForLearner(fx.learnerId, uReading);
+    const readingAccess = await getUnitForLearner(fx.learnerId, fx.credentialSlug, uReading);
     check("enrolled learner can open reading unit", readingAccess.ok === true);
 
     section("Reading payload is sanitised; MCQ payload has NO answer key:");
@@ -62,7 +62,7 @@ async function main(): Promise<void> {
       // getUnitForLearner returns raw html; the render path sanitises it. Assert
       // the learner-safe MCQ shape carries no answer key.
     }
-    const mcqAccess = await getUnitForLearner(fx.learnerId, uMcq);
+    const mcqAccess = await getUnitForLearner(fx.learnerId, fx.credentialSlug, uMcq);
     check("mcq unit accessible", mcqAccess.ok === true);
     if (mcqAccess.ok) {
       const serialized = JSON.stringify(mcqAccess.unit.mcq);
@@ -73,7 +73,7 @@ async function main(): Promise<void> {
 
     section("Ancestor visibility is enforced (hidden credential blocks its units):");
     await fx.setVisibility(fx.credentialId, { pub: "draft", vis: "hidden" });
-    const afterHide = await getUnitForLearner(fx.learnerId, uReading);
+    const afterHide = await getUnitForLearner(fx.learnerId, fx.credentialSlug, uReading);
     check("unit under drafted credential is not visible", afterHide.ok === false && afterHide.code === "not_visible");
     const hiddenPlayer = await getCredentialPlayer(fx.learnerId, fx.credentialSlug);
     check("player tree gone when credential hidden", hiddenPlayer === null);
@@ -81,32 +81,32 @@ async function main(): Promise<void> {
 
     section("Ancestor visibility is enforced (hidden project blocks descendants):");
     await fx.setVisibility(fx.projectId, { pub: "draft", vis: "hidden" });
-    const ancestorHidden = await getUnitForLearner(fx.learnerId, uReading);
+    const ancestorHidden = await getUnitForLearner(fx.learnerId, fx.credentialSlug, uReading);
     check("unit under hidden project ancestor blocked", ancestorHidden.ok === false && ancestorHidden.code === "not_visible");
     await fx.setVisibility(fx.projectId, { pub: "published", vis: "visible" });
 
     section("Reading/Video mark-complete updates progress (idempotent, per-learner):");
-    const mc1 = await markReadingOrVideoComplete(fx.learnerId, uReading);
+    const mc1 = await markReadingOrVideoComplete(fx.learnerId, fx.credentialSlug, uReading);
     check("reading mark-complete ok", mc1.ok === true);
-    const mc2 = await markReadingOrVideoComplete(fx.learnerId, uVideo);
+    const mc2 = await markReadingOrVideoComplete(fx.learnerId, fx.credentialSlug, uVideo);
     check("video mark-complete ok", mc2.ok === true);
-    const again = await markReadingOrVideoComplete(fx.learnerId, uReading);
+    const again = await markReadingOrVideoComplete(fx.learnerId, fx.credentialSlug, uReading);
     check("mark-complete is idempotent", again.ok === true);
     const prog = await getCredentialProgress(fx.learnerId, fx.credentialId);
     check("2 of 3 units complete -> 67%", prog.percentage === 67);
 
     section("Mark-complete refuses an MCQ unit (must be graded, not self-marked):");
-    const badMcq = await markReadingOrVideoComplete(fx.learnerId, uMcq);
+    const badMcq = await markReadingOrVideoComplete(fx.learnerId, fx.credentialSlug, uMcq);
     check("cannot mark an MCQ complete via mark-complete", badMcq.ok === false && badMcq.code === "not_completable");
 
     section("Opening a unit records in_progress without downgrading completed:");
-    await markUnitOpened(fx.learnerId, uMcq);
+    await markUnitOpened(fx.learnerId, fx.credentialSlug, uMcq);
     const rows = await query<{ status: string }>(
       `SELECT status FROM progress_records WHERE user_id = $1 AND node_id = $2`,
       [fx.learnerId, uMcq],
     );
     check("opened mcq unit is in_progress", rows[0]?.status === "in_progress");
-    await markUnitOpened(fx.learnerId, uReading); // reading already completed
+    await markUnitOpened(fx.learnerId, fx.credentialSlug, uReading); // reading already completed
     const readingStatus = await query<{ status: string }>(
       `SELECT status FROM progress_records WHERE user_id = $1 AND node_id = $2`,
       [fx.learnerId, uReading],
