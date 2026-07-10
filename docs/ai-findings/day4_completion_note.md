@@ -4,9 +4,9 @@
 **Repository path:** `D:\boostmyskillsmain\Application` (the app checkout; root `D:\boostmyskillsmain` is not a git repo)
 **Branch:** `day4-player-mcq-olx-smoke`
 **Base commit:** `a623680004f1824b0fcac635d45b369750c65e4c` ("Fix auth-aware header and catalogue enrol actions", the approved post-Day-3 cleanup HEAD)
-**Day 4 implementation commit:** `__IMPL_COMMIT__`
-**Documentation follow-up commit:** `__DOC_COMMIT__`
-**Tag:** `day4-player-mcq-olx-smoke` → `__TAG_TARGET__`
+**Day 4 implementation commit:** `d193e08dbe4fac13c8e8728c266004758f0685c1`
+**Documentation follow-up commit:** `this documentation commit (HEAD after the doc-only follow-up; see final report)`
+**Tag:** `day4-player-mcq-olx-smoke` → `the documentation follow-up commit (this note's commit)`
 
 **Relevant prior-day markers**
 
@@ -249,7 +249,7 @@ cloud credentials are required by any Day 4 code or test.
 
 ## 17. Commit & tag
 
-- Day 4 implementation commit: `__IMPL_COMMIT__` — message `Day 4 learner player MCQ scoring and OLX smoke`.
-- Documentation follow-up commit: `__DOC_COMMIT__` — message `Document Day 4 completion` (records the impl
+- Day 4 implementation commit: `d193e08dbe4fac13c8e8728c266004758f0685c1` — message `Day 4 learner player MCQ scoring and OLX smoke`.
+- Documentation follow-up commit: `this documentation commit (HEAD after the doc-only follow-up; see final report)` — message `Document Day 4 completion` (records the impl
   hash + final verification/demo results in this note).
-- Tag `day4-player-mcq-olx-smoke` → `__TAG_TARGET__`. Nothing was pushed.
+- Tag `day4-player-mcq-olx-smoke` → `the documentation follow-up commit (this note's commit)`. Nothing was pushed.
