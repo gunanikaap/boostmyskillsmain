@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ContentNode } from "@/lib/db/content";
 import MediaPlaceholder from "./MediaPlaceholder";
 import { ArrowRight } from "./icons";
+import { enrolInCredentialAction } from "@/app/courses/[slug]/actions";
 
 // Markup mirrors res4city discovery/course_card.underscore:
 // image_wrapper > course-info(org, code, title) > more-info(Enrol, More info).
@@ -23,10 +24,16 @@ export default function CourseCard({ course }: { course: ContentNode }) {
           <Link href={href}>{course.title}</Link>
         </h2>
         <div className="more-info">
-          <a href="#" className="pill">
-            Enrol
-            <ArrowRight size={16} />
-          </a>
+          {/* Enrol directly from the catalogue via the same server action the
+              detail page uses. Identity is derived server-side; anonymous users
+              are sent to sign-in. The form carries only the public slug. */}
+          <form action={enrolInCredentialAction}>
+            <input type="hidden" name="slug" value={course.slug} />
+            <button type="submit" className="pill">
+              Enrol
+              <ArrowRight size={16} />
+            </button>
+          </form>
           <Link href={href} className="moreinfo-link">
             More info
             <ArrowRight size={16} />

@@ -6,7 +6,10 @@ import { useHeaderCourse } from "./HeaderCourse";
 
 // The course block appears next to the logo ONLY when a micro-credential page
 // has registered itself (via SetHeaderCourse). On every other page it's absent.
-export default function SiteHeader() {
+//
+// `isAuthenticated` is resolved server-side in the root layout so learner-only
+// links (e.g. "My learning") are hidden for signed-out visitors.
+export default function SiteHeader({ isAuthenticated = false }: { isAuthenticated?: boolean }) {
   const course = useHeaderCourse();
 
   return (
@@ -40,9 +43,11 @@ export default function SiteHeader() {
               </Link>
             </div>
           </div>
-          <Link href="/account/learning" className="nav-trigger">
-            My learning
-          </Link>
+          {isAuthenticated ? (
+            <Link href="/account/learning" className="nav-trigger">
+              My learning
+            </Link>
+          ) : null}
         </nav>
 
         <div className="header-actions">
