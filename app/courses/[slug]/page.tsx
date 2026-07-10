@@ -90,6 +90,10 @@ export default async function CourseDetailPage({
                   aria-live="polite"
                 >
                   You&rsquo;re enrolled
+                  <Link href={`/learn/${course.slug}`} className="cta-secondary-link">
+                    Continue course
+                    <ArrowRight size={16} />
+                  </Link>
                   <Link href="/account/learning" className="cta-secondary-link">
                     Go to My learning
                     <ArrowRight size={16} />
