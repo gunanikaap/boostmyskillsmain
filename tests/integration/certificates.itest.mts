@@ -90,6 +90,159 @@ async function newFixture(): Promise<Fixture> {
   return fx;
 }
 
+// ---------------------------------------------------------------------------
+// D5-CX-001 regression fixture: ONE MCQ unit contained by TWO credentials.
+//
+// `content_links` only enforces UNIQUE (parent_id, child_id, relation), so the same
+// unit can legitimately sit beneath more than one credential. The shape below makes
+// credential A the STRICTLY NEAREST credential ancestor of the shared unit:
+//
+//     project
+//       ├── credential A ── unit U            (U is 1 hop from A)
+//       └── credential B ── section B ── unit U   (U is 2 hops from B)
+//
+// That matters because Day 4's `getCredentialAncestorId` picks the nearest credential
+// (ORDER BY depth LIMIT 1). Making A strictly nearest keeps `submitMcqAttempt`
+// DETERMINISTIC, so the credential-A attempt can be written by the REAL production
+// player path rather than hand-rolled SQL.
+// ---------------------------------------------------------------------------
+interface SharedUnitFixture {
+  learnerId: string;
+  otherLearnerId: string;
+  credAId: string;
+  credASlug: string;
+  credBId: string;
+  unitId: string;
+  cleanup: () => Promise<void>;
+}
+
+async function createSharedUnitFixture(): Promise<SharedUnitFixture> {
+  const tag = randomUUID().slice(0, 8);
+  const ids = {
+    learner: randomUUID(),
+    other: randomUUID(),
+    project: randomUUID(),
+    credA: randomUUID(),
+    credB: randomUUID(),
+    sectionB: randomUUID(),
+    unit: randomUUID(),
+  };
+  const credASlug = `it-shared-a-${tag}`;
+
+  await query(
+    `INSERT INTO users (id, email, display_name, role) VALUES
+       ($1, $2, $3, 'learner'), ($4, $5, $6, 'learner')`,
+    [
+      ids.learner,
+      `it-shared-learner-${tag}@boostmyskills.test`,
+      `IT Shared Learner ${tag}`,
+      ids.other,
+      `it-shared-other-${tag}@boostmyskills.test`,
+      `IT Shared Other ${tag}`,
+    ],
+  );
+
+  const node = (id: string, type: string, slug: string, title: string, metadata: object = {}) =>
+    query(
+      `INSERT INTO content_nodes
+         (id, node_type, slug, title, publication_status, visibility, position, published_at, metadata)
+       VALUES ($1, $2, $3, $4, 'published'::publication_status, 'visible'::visibility_status, 1, now(), $5::jsonb)`,
+      [id, type, slug, title, JSON.stringify(metadata)],
+    );
+
+  await node(ids.project, "project", `it-shared-proj-${tag}`, `IT Shared Project ${tag}`);
+  await node(ids.credA, "credential", credASlug, `IT Shared Credential A ${tag}`);
+  await node(ids.credB, "credential", `it-shared-b-${tag}`, `IT Shared Credential B ${tag}`);
+  await node(ids.sectionB, "section", `it-shared-secb-${tag}`, `IT Shared Section B ${tag}`);
+  await node(ids.unit, "unit", `it-shared-u-${tag}`, `IT Shared MCQ ${tag}`, {
+    unit_type: "mcq",
+    mcq: TWO_Q,
+  });
+
+  const link = (parent: string, child: string, pos: number) =>
+    query(
+      `INSERT INTO content_links (parent_id, child_id, relation, position)
+       VALUES ($1, $2, 'contains', $3)`,
+      [parent, child, pos],
+    );
+
+  await link(ids.project, ids.credA, 1);
+  await link(ids.project, ids.credB, 2);
+  await link(ids.credA, ids.unit, 1); // U is 1 hop from A  -> A is nearest
+  await link(ids.credB, ids.sectionB, 1);
+  await link(ids.sectionB, ids.unit, 1); // U is 2 hops from B -> still B's descendant
+
+  const nodeIds = [ids.project, ids.credA, ids.credB, ids.sectionB, ids.unit];
+  const userIds = [ids.learner, ids.other];
+
+  return {
+    learnerId: ids.learner,
+    otherLearnerId: ids.other,
+    credAId: ids.credA,
+    credASlug,
+    credBId: ids.credB,
+    unitId: ids.unit,
+    async cleanup() {
+      await query(`DELETE FROM certificates WHERE user_id = ANY($1::uuid[])`, [userIds]);
+      await query(`DELETE FROM assessment_attempts WHERE user_id = ANY($1::uuid[])`, [userIds]);
+      await query(`DELETE FROM progress_records WHERE user_id = ANY($1::uuid[])`, [userIds]);
+      await query(`DELETE FROM enrollments WHERE user_id = ANY($1::uuid[])`, [userIds]);
+      await query(
+        `DELETE FROM content_links WHERE parent_id = ANY($1::uuid[]) OR child_id = ANY($1::uuid[])`,
+        [nodeIds],
+      );
+      await query(`DELETE FROM content_nodes WHERE id = ANY($1::uuid[])`, [nodeIds]);
+      await query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [userIds]);
+    },
+  };
+}
+
+/**
+ * Arrange ONE authoritative assessment_attempts row, using exactly the column shape
+ * `submitMcqAttempt` writes (lib/player/mcq.ts). Fixture arrangement only — the
+ * eligibility algorithm itself is never reimplemented in this test.
+ *
+ * Needed because the production player can only ever record an attempt against the
+ * NEAREST credential ancestor, so an attempt scoped to credential B (the farther one)
+ * cannot be produced through the route.
+ */
+async function insertAttempt(opts: {
+  userId: string;
+  unitId: string;
+  credentialId: string | null;
+  attemptNumber: number;
+  percentage: number;
+}): Promise<void> {
+  const passed = opts.percentage >= 50;
+  await query(
+    `INSERT INTO assessment_attempts
+       (user_id, node_id, credential_id, attempt_number, status, score, max_score,
+        percentage, pass_mark, passed, answers, submitted_at, graded_at)
+     VALUES ($1,$2,$3,$4,$5,$6,2,$7,50,$8,'{}'::jsonb, now(), now())`,
+    [
+      opts.userId,
+      opts.unitId,
+      opts.credentialId,
+      opts.attemptNumber,
+      passed ? "passed" : "failed",
+      opts.percentage / 100,
+      opts.percentage,
+      passed,
+    ],
+  );
+}
+
+async function countActiveCerts(userId: string, credentialId: string): Promise<number> {
+  const rows = await query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM certificates
+      WHERE user_id = $1 AND node_id = $2 AND status = 'issued'`,
+    [userId, credentialId],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+const sharedFixtures: SharedUnitFixture[] = [];
+
 async function main(): Promise<void> {
   try {
     // =====================================================================
@@ -592,6 +745,126 @@ async function main(): Promise<void> {
     );
     // #23 (PDF authorization/privacy/regeneration) is NOT APPLICABLE on Day 5 — no PDF
     // is implemented. See docs/ai-findings/day5_pdf_decision.md.
+
+    // =====================================================================
+    // I. D5-CX-001 REGRESSION — an attempt may only count for the credential it
+    //    was actually recorded under.
+    //
+    //    INVARIANT: an assessment attempt contributes to certificate eligibility only
+    //    when its LEARNER, CREDENTIAL and UNIT all match the evaluation target. A
+    //    matching unit id alone is NOT sufficient.
+    //
+    //    Pre-fix, `getBestAttemptsPerUnit` matched on (user_id, node_id) only, so a
+    //    pass recorded under credential A made credential B eligible whenever both
+    //    credentials contained the same unit. These checks FAIL on the pre-fix code.
+    // =====================================================================
+    section("D5-CX-001: a shared unit's attempt must not leak across credentials:");
+    const sh = await createSharedUnitFixture();
+    sharedFixtures.push(sh);
+
+    await enrollUserInCredential(sh.learnerId, sh.credAId);
+    await enrollUserInCredential(sh.learnerId, sh.credBId); // enrolment must NOT mask the bug
+
+    // Pass the shared MCQ through the REAL production player path, under credential A.
+    const shSubmit = await submitMcqAttempt(sh.learnerId, sh.credASlug, sh.unitId, {
+      q1: "a",
+      q2: "a",
+    });
+    check("shared unit passed under credential A (real player path)", shSubmit.ok === true);
+    if (shSubmit.ok) check("server graded 100%", shSubmit.result.percentage === 100);
+
+    const attemptRow = await query<{ credential_id: string | null; passed: boolean }>(
+      `SELECT credential_id, passed FROM assessment_attempts
+        WHERE user_id = $1 AND node_id = $2`,
+      [sh.learnerId, sh.unitId],
+    );
+    check("exactly one attempt row stored", attemptRow.length === 1);
+    check("the attempt is scoped to credential A", attemptRow[0]?.credential_id === sh.credAId);
+    check("the attempt is NOT scoped to credential B", attemptRow[0]?.credential_id !== sh.credBId);
+
+    // --- The bug: credential B must NOT be satisfied by credential A's attempt. ---
+    const bEval = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credBId);
+    check(
+      "credential B is INELIGIBLE — A's attempt must not count for B (D5-CX-001)",
+      bEval.eligible === false,
+    );
+    check(
+      "reason is no_assessment_data (fails closed)",
+      bEval.eligible === false && bEval.reason === "no_assessment_data",
+    );
+
+    const bIssue = await issueCertificateIfEligible(sh.learnerId, sh.credBId);
+    check("no certificate is issued for credential B (D5-CX-001)", bIssue.issued === false);
+    check(
+      "no ACTIVE certificate row exists for learner + credential B (D5-CX-001)",
+      (await countActiveCerts(sh.learnerId, sh.credBId)) === 0,
+    );
+
+    // --- Credential A, which owns the attempt, must still work unchanged. ---
+    const aEval = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credAId);
+    check("credential A is still ELIGIBLE (same-credential behaviour unchanged)", aEval.eligible === true);
+    check("credential A scored 100", aEval.eligible === true && aEval.credentialPercentage === 100);
+    check(
+      "credential A's certificate was auto-issued by the Day 4 flow",
+      (await getActiveCertificate(sh.learnerId, sh.credAId)) !== null,
+    );
+
+    section("D5-CX-001: attempts with a NULL or foreign credential_id never count:");
+    // A null-credential attempt on the shared unit must not satisfy B.
+    await insertAttempt({
+      userId: sh.learnerId,
+      unitId: sh.unitId,
+      credentialId: null,
+      attemptNumber: 2,
+      percentage: 100,
+    });
+    const bNull = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credBId);
+    check("credential_id IS NULL does not count", bNull.eligible === false);
+    check(
+      "reason still no_assessment_data",
+      bNull.eligible === false && bNull.reason === "no_assessment_data",
+    );
+
+    // ANOTHER learner's correctly-scoped B attempt must not satisfy THIS learner.
+    await insertAttempt({
+      userId: sh.otherLearnerId,
+      unitId: sh.unitId,
+      credentialId: sh.credBId,
+      attemptNumber: 1,
+      percentage: 100,
+    });
+    const bOther = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credBId);
+    check("another learner's attempt does not count", bOther.eligible === false);
+    check(
+      "no certificate issued from another learner's attempt",
+      (await issueCertificateIfEligible(sh.learnerId, sh.credBId)).issued === false,
+    );
+    check(
+      "still no active certificate for learner + credential B",
+      (await countActiveCerts(sh.learnerId, sh.credBId)) === 0,
+    );
+
+    section("D5-CX-001: a CORRECTLY credential-scoped attempt does make B eligible:");
+    await insertAttempt({
+      userId: sh.learnerId,
+      unitId: sh.unitId,
+      credentialId: sh.credBId,
+      attemptNumber: 3,
+      percentage: 100,
+    });
+    const bNow = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credBId);
+    check("credential B is now ELIGIBLE via its OWN attempt", bNow.eligible === true);
+    check("credential B scored 100 from its own attempt", bNow.eligible === true && bNow.credentialPercentage === 100);
+    const bIssued = await issueCertificateIfEligible(sh.learnerId, sh.credBId);
+    check("credential B's certificate is issued", bIssued.issued === true);
+    check(
+      "exactly one active certificate for learner + credential B",
+      (await countActiveCerts(sh.learnerId, sh.credBId)) === 1,
+    );
+    check(
+      "credential A's certificate is untouched and still active",
+      (await countActiveCerts(sh.learnerId, sh.credAId)) === 1,
+    );
   } finally {
     // certificates + assessment_attempts reference users/nodes with ON DELETE RESTRICT.
     // The harness cleanup() now removes certificates itself; attempts are ours to clear.
@@ -600,6 +873,7 @@ async function main(): Promise<void> {
       await query(`DELETE FROM assessment_attempts WHERE user_id = ANY($1::uuid[])`, [userIds]);
     }
     for (const fx of fixtures) await fx.cleanup();
+    for (const sh of sharedFixtures) await sh.cleanup();
     await closePool();
   }
 

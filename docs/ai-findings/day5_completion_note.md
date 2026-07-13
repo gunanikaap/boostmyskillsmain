@@ -1,7 +1,14 @@
 # Day 5 — Completion Note (Certificates & Public Verification)
 
-> **Codex review is PENDING.** Nothing has been pushed, and **no Day 5 tag has been
-> created** — a tag will only be made after this implementation receives a GO.
+> **Status: the first Codex review returned `GO AFTER FIXES`** (archived verbatim in
+> `day5_codex_review.md`). Both required findings — **D5-CX-001 (P1)** and **D5-CX-002
+> (P2)** — have been fixed on a **separate remediation commit** ("Fix Day 5 certificate
+> eligibility scoping"), which is deliberately *not* an amend of the implementation
+> commit `afdbf5b`, so the review and the response to it stay auditable. **§14 records the
+> remediation and its exact results.**
+>
+> **Codex RE-REVIEW is PENDING.** Nothing has been pushed, and **no Day 5 tag has been
+> created** — a tag will only be made after re-review returns GO.
 >
 > **Day 5 is NOT fully complete: the PDF user story (US-L-16) is PARTIAL** (PDF Option C —
 > no renderer is available and no dependency permission exists). The certificate record,
@@ -20,7 +27,7 @@
 | Branch | `day5-certificates-verification` (created from the reviewed tag) |
 | Old **pre-fix** tag `day4-player-mcq-olx-smoke` (→ `261c40c1a3f3f9db44db065dd989477f62d68469`) | **NOT used.** Never checked out, branched from, merged or cherry-picked. |
 | Final Day 4 verdict | **GO** — established by `docs/ai-findings/day4_codex_rereview.md` ("Verdict: GO") |
-| Pushed? | **No.** | 
+| Pushed? | **No.** |
 | Tag created? | **No.** |
 
 Because `day4-player-mcq-olx-smoke` is ambiguous (a branch *and* a tag pointing at
@@ -54,7 +61,7 @@ different commits), every Day 5 git command used fully-qualified `refs/tags/…`
   unchanged**.
 
 **Tests**
-* `tests/integration/certificates.itest.mts` *(new — 152 checks)*
+* `tests/integration/certificates.itest.mts` *(new — 152 checks; **174** after the D5-CX-001 regression test was added, see §14)*
 * `tests/integration/harness.mts` *(modified — 1 line, see §10)*
 * `package.json` *(modified — adds `itest:certificates`, includes it in `verify:all`)*
 
@@ -257,7 +264,7 @@ all PASSED.**
 | enrolment (35), progress (21), storage (33), action-boundary (17), profile (10), migration-atomicity (16) | PASS |
 | player (20), **mcq (23)**, player-binding (16), seed-day4 (15) | PASS |
 | OLX smoke, storage/static smoke (17) | PASS |
-| **certificates (152) — new** | **PASS** |
+| **certificates (152 → 174 after remediation, §14) — new** | **PASS** |
 
 ### The one compatibility fix (test harness only, 1 line)
 
@@ -273,6 +280,9 @@ suite passes unmodified (23/23).
 
 ## 11. Validation — every command actually run
 
+Results **as of the original implementation commit `afdbf5b`**. The post-remediation
+reruns are in **§14** and supersede the `itest:certificates` count below.
+
 | Command | Result | Notes |
 |---|---|---|
 | `git status --short` (gate) | **PASS** | clean before any edit |
@@ -281,12 +291,27 @@ suite passes unmodified (23/23).
 | `npm run seed:all` | **PASS** (exit 0) | |
 | `npm run typecheck` | **PASS** (exit 0) | |
 | `npm run lint` | **PASS** (exit 0) | |
-| `npm run itest:certificates` | **PASS** — **152/152** | new Day 5 suite |
+| `npm run itest:certificates` | **PASS** — **152/152** | superseded: **174/174** after remediation (§14) |
 | `npm run verify:all` | **PASS** (exit 0) | 24 suites, **0 FAIL lines** |
 | `npm run build` | **PASS** (exit 0) | both new routes registered (ƒ dynamic) |
-| `git diff --check` | **PASS** (exit 0) | |
+| `git diff --check` | ❌ **THIS WAS REPORTED AS PASS AND THAT WAS WRONG** | See the correction directly below. **Now passes** (§14). |
 | `git status --short` (final) | **PASS** | only the intended Day 5 files |
 | Secret/debug scan of the diff | **PASS** | no secrets, no `console.log`, no TODO/FIXME; `package-lock.json` untouched |
+
+### Correction — `git diff --check` (D5-CX-002)
+
+This is a correction of an inaccurate claim, recorded rather than quietly overwritten:
+
+1. The original Day 5 handoff **claimed `git diff --check` passed.** That claim was
+   **false**. The command I ran checked only the *unstaged working tree* (empty at that
+   point, so it trivially exited 0); I never ran it across the Day 5 **commit range**.
+2. The **first Codex review caught it (D5-CX-002)**:
+   `git diff --check refs/tags/day4-player-mcq-olx-smoke-reviewed..HEAD` exited non-zero
+   with `docs/ai-findings/day5_completion_note.md:23: trailing whitespace.`
+3. The trailing whitespace on line 23 (a table row, `| Pushed? | **No.** | `) was
+   **removed**. It was the only such line in the Day 5 diff.
+4. The **post-fix rerun passes** — both the working-tree and the full commit-range forms
+   now exit 0 (§14).
 
 ### Manual demo (dev server + a production server)
 
@@ -374,7 +399,7 @@ git diff refs/tags/day4-player-mcq-olx-smoke-reviewed..day5-certificates-verific
 npm run db:up && npm run db:wait
 npm run migrate && npm run seed:all
 npm run typecheck && npm run lint
-npm run itest:certificates      # 152 checks
+npm run itest:certificates      # 174 checks (152 + the D5-CX-001 regression)
 npm run verify:all              # all Days 1-5 suites
 npm run build
 ```
@@ -383,3 +408,112 @@ High-risk areas worth the closest look are listed in the handoff: the same-trans
 issuance call in `lib/player/mcq.ts`, the partial-unique-index race handling in
 `lib/certificates/issue.ts`, the public allowlist in `lib/certificates/publicView.ts`, and
 the mean-based credential score in `lib/certificates/eligibility.ts`.
+
+---
+
+## 14. Remediation after the first Codex review (`GO AFTER FIXES`)
+
+The first Codex review (archived verbatim in **`day5_codex_review.md`** — its
+`GO AFTER FIXES` verdict is preserved, not rewritten) required two fixes. Both are done, on
+one **separate** commit, *"Fix Day 5 certificate eligibility scoping"*. The implementation
+commit `afdbf5b` was **not amended**, so the review and the response remain auditable.
+
+### D5-CX-001 (P1) — certificate eligibility could count another credential's attempt
+
+**Real bug, reproduced before fixing.** `content_links` only enforces
+`UNIQUE (parent_id, child_id, relation)`, so one MCQ unit can legitimately sit beneath
+several credentials. `getBestAttemptsPerUnit()` matched attempts on `(user_id, node_id)`
+only — so a pass recorded under credential **A** made credential **B** eligible, and B
+issued a certificate the learner had not earned.
+
+**Fix — narrow, one function + its one caller** (`lib/certificates/eligibility.ts`):
+
+* `getBestAttemptsPerUnit(userId, unitIds, db)` → `getBestAttemptsPerUnit(userId, **credentialId**, unitIds, db)`.
+* The production query gained an exact credential predicate; placeholders renumbered:
+
+```sql
+SELECT DISTINCT ON (node_id) node_id, percentage, attempt_number
+  FROM assessment_attempts
+ WHERE user_id = $1
+   AND credential_id = $2          -- ADDED (D5-CX-001)
+   AND node_id = ANY($3::uuid[])   -- was $2
+   AND percentage IS NOT NULL
+ ORDER BY node_id, percentage DESC, attempt_number DESC
+```
+
+* `= $2` is an **exact match**, so a `NULL` or foreign `credential_id` never matches. There
+  is deliberately **no fallback to unit-only matching**, and missing correctly-scoped data
+  still **fails closed** as `no_assessment_data`.
+* The **sole** caller (`evaluateCredentialCertificateEligibility`) passes the evaluation
+  target and **the same `db` client** — so the transaction-aware issuer still sees the
+  attempt Day 4 persisted inside the open transaction. No nested transaction; no fallback
+  to the global pool.
+* `credential_id` already exists on `assessment_attempts` (added by Day 4's migration 003
+  and written on every insert by `lib/player/mcq.ts`), so **no migration change was needed
+  or made**.
+
+Unchanged on purpose: the mean-based aggregation rule, best-attempt selection, percentage
+arithmetic, pass-mark precedence, visibility/enrolment checks, failure reasons, routes,
+snapshots, revocation, PDF behaviour and the MCQ response contract.
+
+### The regression test (proved to fail before the fix)
+
+Added to `tests/integration/certificates.itest.mts` (production modules only — the
+eligibility algorithm is never reimplemented in the test). Fixture:
+
+```
+project
+  ├── credential A ── unit U            (U is 1 hop from A -> A is the NEAREST credential)
+  └── credential B ── section B ── unit U   (U is 2 hops from B, still B's descendant)
+```
+
+A is made *strictly* nearest so Day 4's `getCredentialAncestorId` is deterministic and the
+credential-A attempt can be written by the **real player path** (`submitMcqAttempt`). The
+learner is enrolled in **both** A and B, so enrolment cannot mask the bug. The
+credential-B-scoped attempt is arranged with direct SQL in Day 4's exact column shape,
+because the player can only ever record an attempt against the *nearest* credential.
+
+Assertions: the stored attempt is scoped to A and not B; **B is ineligible**
+(`no_assessment_data`); **no certificate is issued for B**; **no active certificate row
+exists for (learner, B)**; **A still works unchanged** (eligible, 100 %, certificate
+auto-issued); an attempt with `credential_id IS NULL` does not count; **another learner's**
+correctly-scoped B attempt does not count; and finally a **correctly scoped** B attempt
+*does* make B eligible and issue exactly one certificate, leaving A's untouched.
+
+**Ran against the pre-fix code first: FAILED — `9/174 certificate check(s) FAILED`**, with
+`credential B is INELIGIBLE — A's attempt must not count for B (D5-CX-001)` among them.
+After the fix: **all 174 pass.** The intentionally-failing state was never committed.
+
+### D5-CX-002 (P2) — `git diff --check` / inaccurate validation claim
+
+Trailing whitespace removed from `day5_completion_note.md:23` (the only such line in the
+Day 5 diff). The validation table in **§11** now records the truth: the original handoff
+wrongly claimed the command passed, Codex caught it, it was fixed, and the rerun passes.
+The inaccurate claim is **corrected in place, not concealed**.
+
+### Post-remediation results — every command actually run
+
+| Command | Result |
+|---|---|
+| `npm.cmd run itest:certificates` (pre-fix, to prove the test bites) | **FAILED as intended** — 9/174 failed |
+| `npm.cmd run itest:certificates` (post-fix) | **PASS** (exit 0) — **All 174 certificate checks PASSED** |
+| `npm.cmd run typecheck` | **PASS** (exit 0) |
+| `npm.cmd run lint` | **PASS** (exit 0) |
+| `npm.cmd run verify:all` | **PASS** (exit 0) — 24 suites, **0 FAIL lines**; Day 4 mcq **23/23**, player **20/20** |
+| `npm.cmd run build` | **PASS** (exit 0) |
+| `git diff --check` (working tree) | **PASS** (exit 0) |
+| `git diff --check refs/tags/day4-player-mcq-olx-smoke-reviewed..HEAD` | **PASS** (exit 0) — was exit 1 before D5-CX-002 |
+| `git status --short` | **clean** |
+
+The `.local-storage` `EPERM` that forced Codex to rerun `verify:all` elevated **did not
+occur** in this environment; `verify:all` passed on the first, non-elevated run. Nothing
+was truncated, reset or permission-changed to make any check pass.
+
+Files changed by the remediation commit — **exactly four**:
+`lib/certificates/eligibility.ts`, `tests/integration/certificates.itest.mts`,
+`docs/ai-findings/day5_completion_note.md`, `docs/ai-findings/day5_codex_review.md` (new).
+**No migration, no `package-lock.json`, no route, no MCQ integration, no PDF behaviour and
+no unrelated service was touched.** No dependency was added. No tag was created and nothing
+was pushed.
+
+**Codex re-review is PENDING.**

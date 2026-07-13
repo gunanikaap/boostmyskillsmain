@@ -102,13 +102,26 @@ async function getRequiredMcqUnitIds(credentialId: string, db: Queryable): Promi
 }
 
 /**
- * The learner's BEST server-graded attempt per required unit.
+ * The learner's BEST server-graded attempt per required unit, SCOPED TO ONE CREDENTIAL.
+ *
  * Best = highest `percentage`; ties broken by highest `attempt_number`. With Day 4's
  * one-attempt default there is exactly one attempt, so this reduces to "the attempt";
  * the rule stays deterministic if the attempt limit is ever raised.
+ *
+ * D5-CX-001 — the credential predicate is load-bearing, not decorative. `content_links`
+ * only enforces UNIQUE (parent_id, child_id, relation), so ONE unit can legitimately sit
+ * beneath SEVERAL credentials. Matching on (user_id, node_id) alone therefore let a pass
+ * recorded under credential A satisfy a certificate for credential B. An attempt may
+ * contribute only when its learner, credential AND unit all match the evaluation target.
+ *
+ * `credential_id` is written by Day 4 on every attempt (lib/player/mcq.ts). `= $2` is an
+ * exact match, so a NULL or foreign `credential_id` never matches — there is deliberately
+ * NO fallback to unit-only matching, and missing correctly-scoped data fails closed as
+ * `no_assessment_data`.
  */
 async function getBestAttemptsPerUnit(
   userId: string,
+  credentialId: string,
   unitIds: string[],
   db: Queryable,
 ): Promise<UnitScore[]> {
@@ -122,10 +135,11 @@ async function getBestAttemptsPerUnit(
     `SELECT DISTINCT ON (node_id) node_id, percentage, attempt_number
        FROM assessment_attempts
       WHERE user_id = $1
-        AND node_id = ANY($2::uuid[])
+        AND credential_id = $2
+        AND node_id = ANY($3::uuid[])
         AND percentage IS NOT NULL
       ORDER BY node_id, percentage DESC, attempt_number DESC`,
-    [userId, unitIds],
+    [userId, credentialId, unitIds],
   );
 
   return rows
@@ -178,7 +192,11 @@ export async function evaluateCredentialCertificateEligibility(
     return { eligible: false, credentialId, reason: "no_assessment_data" };
   }
 
-  const unitScores = await getBestAttemptsPerUnit(userId, requiredUnitIds, db);
+  // Attempts are scoped to THIS credential (D5-CX-001): a pass recorded under another
+  // credential that happens to share the same unit must not count here. Same `db` client,
+  // so the transaction-aware issuer still sees the attempt Day 4 just persisted in the
+  // open transaction.
+  const unitScores = await getBestAttemptsPerUnit(userId, credentialId, requiredUnitIds, db);
   if (unitScores.length !== requiredUnitIds.length) {
     return { eligible: false, credentialId, reason: "no_assessment_data" };
   }
