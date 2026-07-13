@@ -76,11 +76,24 @@ function requireField(
   }
 }
 
-/** A UUID is the only shape we ever accept for an id coming off a form. */
+/**
+ * A UUID is the only shape we ever accept for an id coming off a form.
+ *
+ * This checks the SHAPE (8-4-4-4-12 hex), not RFC-4122 version/variant bits.
+ * That distinction matters: a Postgres `uuid` column stores any 128-bit value,
+ * and the Day 1 seed deliberately uses readable ids such as
+ * `c0000000-0000-0000-0000-000000000001`, whose version nibble is `0`. An
+ * RFC-strict check ([1-5] / [89ab]) rejected every seeded id, so an admin could
+ * not link a seeded Micro Credential to a Programme at all. The integration
+ * fixtures used randomUUID() (real v4), which hid the bug.
+ *
+ * Shape is all this guard needs to do: it keeps non-uuid junk out of a parameter
+ * that is cast to `uuid`, and the database remains the final authority.
+ */
 export function isUuid(value: unknown): boolean {
   return (
     typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
   );
 }
 

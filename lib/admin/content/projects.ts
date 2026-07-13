@@ -4,11 +4,30 @@
 // anchor for credentials (content_links 'contains') and, from Day 5, for
 // certificate template/issuer snapshots.
 //
-// STATUS DEFAULT (documented per Step 4): a new Project is created draft+hidden,
-// the content_nodes column defaults, exactly like credentials and programmes.
-// This is the simplest safe default — a project only becomes an ancestor that
-// lets learners see anything once an admin publishes it, so a half-built project
-// can never leak its children into the catalogue via the ancestor-visibility rule.
+// ---------------------------------------------------------------------------
+// STATUS DEFAULT (Step 4: "new Project may be draft or active depending on
+// existing model; choose the simplest safe default and document it")
+//
+// A new Project is created **active: published + visible**.
+//
+// This was originally draft+hidden, which Codex correctly rejected (D6-CX-001):
+// the authoritative Day 6 demo creates a Project, creates a Credential under it,
+// publishes ONLY the Credential (steps 9-17) and requires the Credential to
+// appear on /courses. With a draft Project, ancestor visibility correctly kept
+// the Credential hidden, so the primary Day 6 workflow was unreachable without
+// an undocumented extra Project-publish step.
+//
+// A Project is a container, not learner-facing content — nothing about a Project
+// is published to a learner by itself. What learners see is gated by the CHILD's
+// own draft/published + visible state, which is unchanged: new Credentials and
+// new Programmes are still born draft+hidden. So an active Project exposes
+// nothing on its own, while making the spec's demo true.
+//
+// Ancestor visibility is NOT weakened: the recursive `contains` rule in
+// lib/db/content.ts and lib/content/visibility.ts is untouched, still requires
+// EVERY ancestor to be published+visible, and hiding a Project still hides its
+// children (tested). Publishing a Credential still never touches its Project.
+// ---------------------------------------------------------------------------
 
 import { query } from "@/lib/db/pool";
 import { withTransaction, type Queryable } from "@/lib/db/tx";
@@ -76,15 +95,26 @@ export async function createProject(
           title: input.title.trim(),
           organisation: input.organisation?.trim() || null,
           summary: input.summary?.trim() || null,
+          // Trusted, server-selected. Never derived from client input.
+          initialState: "active_visible",
         },
         tx,
       );
+
+      // ONE audit event for ONE action. The Project was created active; it was not
+      // "published" by a separate action, so no project_published event is written
+      // — the create event simply records the true resulting state.
       await recordAuditEvent(
         actor.value.id,
         "project_created",
         "project",
         node.id,
-        { slug: node.slug, title: node.title, publication_status: node.publication_status },
+        {
+          slug: node.slug,
+          title: node.title,
+          publication_status: node.publication_status, // 'published'
+          visibility: node.visibility, // 'visible'
+        },
         tx,
       );
       return { ok: true as const, value: node };

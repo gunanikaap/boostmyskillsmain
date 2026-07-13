@@ -73,9 +73,32 @@ check("isValidSlug rejects empty", !isValidSlug(""));
 
 section("UUID guard:");
 check("isUuid accepts a v4 uuid", isUuid("3f2504e0-4f89-41d3-9a0c-0305e82c3301"));
+// Regression: the Day 1 seed uses readable ids whose RFC version/variant nibbles
+// are 0. An RFC-strict guard rejected every seeded id, so a seeded Micro
+// Credential could not be linked to a Programme. Shape is what matters here.
+check(
+  "isUuid accepts a SEED-STYLE uuid (version nibble 0)",
+  isUuid("c0000000-0000-0000-0000-000000000001"),
+);
+check("isUuid accepts an all-zero uuid", isUuid("00000000-0000-0000-0000-000000000000"));
+check("isUuid accepts uppercase hex", isUuid("C0000000-0000-0000-0000-000000000001"));
 check("isUuid rejects a non-uuid", !isUuid("1; DROP TABLE users"));
 check("isUuid rejects a number", !isUuid(42));
 check("isUuid rejects empty", !isUuid(""));
+check("isUuid rejects a truncated uuid", !isUuid("c0000000-0000-0000-0000-00000000000"));
+check("isUuid rejects an over-long uuid", !isUuid("c0000000-0000-0000-0000-0000000000011"));
+check("isUuid rejects non-hex characters", !isUuid("g0000000-0000-0000-0000-000000000001"));
+check("isUuid rejects a uuid with wrong grouping", !isUuid("c00000000-000-0000-0000-000000000001"));
+
+// The same rule must hold through the programme validator, which is the path that
+// actually blocked linking a seeded credential.
+check(
+  "a programme accepts a SEED-STYLE credential id",
+  validateProgrammeInput({
+    ...validProgramme,
+    credentialIds: ["c0000000-0000-0000-0000-000000000001"],
+  }).ok,
+);
 
 // --- project ---------------------------------------------------------------
 section("Project input:");

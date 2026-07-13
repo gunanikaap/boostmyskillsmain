@@ -1,5 +1,17 @@
 # Day 6 — Completion Note (Admin Content CRUD, Publish/Hide, Banners)
 
+> **STATUS: GO AFTER FIXES — Codex re-review still required.**
+>
+> An independent Codex review of commit `872f69c` returned **GO AFTER FIXES** with four findings.
+> All four are corrected in the follow-up commit. **This does not make the verdict GO.** The
+> correction commit has not been re-reviewed, no tag has been created, and nothing has been pushed.
+>
+> **Sections 1–14 below describe the ORIGINAL implementation commit `872f69c` and contain claims that
+> Codex proved wrong.** They are deliberately preserved unedited as the audit trail.
+> **§15 "Corrections after initial Codex review" is authoritative where the two conflict.**
+> In particular, the "all 32 demo steps performed" claim in §12 and the "15 child suites" claim in
+> §10.1 were **WRONG**; both are corrected in §15.
+
 ## 1. Base and verdict
 
 | Item | Value |
@@ -413,3 +425,244 @@ byte-identical to its original state.
   asserted free of secrets, raw file bytes and learner personal data.
 - **No dependency was added, removed or upgraded.** `package-lock.json` is untouched.
 - **Nothing was pushed and no tag was created.**
+
+---
+
+# 15. Corrections after initial Codex review
+
+**Date: 2026-07-13.**
+**Initial Codex verdict: GO AFTER FIXES.**
+**Codex review commit: `4c88ddabe447f3d8aae668fcf1b156de8e3e6bf6`** (adds
+`docs/ai-findings/day6_codex_review.md` only; that document is independent review evidence and was
+**not modified** — its blob hash is `c0909ecc61a63a3ce7e824f55ef19601fe8331ac` before and after this
+correction pass).
+
+Everything above this section describes commit `872f69c` as it was written. Where it conflicts with
+this section, **this section is correct**.
+
+## 15.1 D6-CX-001 (HIGH) — the exact demo sequence could not work
+
+**Original behaviour (wrong).** New Projects were created `draft` + `hidden`, and §5 of this note
+argued that was a deliberate, safe decision. It was not defensible against the acceptance contract.
+The authoritative demo (steps 9–17) creates a Project, creates a Credential under it, publishes
+**only the Credential**, and requires the Credential to appear on `/courses`. With a draft Project,
+ancestor visibility correctly kept the Credential hidden — so **the primary Day 6 workflow was
+unreachable** without an undocumented extra Project-publish step. My own integration test even
+performed that extra step and called it a pass, which is how I missed it. Spec Step 4 explicitly
+allows a Project to be "draft or active"; I chose the one that breaks the demo.
+
+**Correction.** A new Project is now created **active: `published` + `visible`**.
+
+- The initial state is a closed internal union, `InitialNodeState = "draft_hidden" | "active_visible"`
+  (`lib/admin/content/nodes.ts`). It is selected **server-side by the service**. No caller in
+  `adminActions.ts` reads any status/visibility/published/active value out of `FormData`, so there is
+  **no path from client input to this value**. It is not a generic client-writable state parameter.
+- **Credentials and Programmes are unchanged: still born `draft` + `hidden`.** Only Projects are
+  active by default.
+- `updateNodeFields` still cannot touch `publication_status`, `visibility` or `deleted_at`, so an edit
+  form still cannot alter publication state.
+- **Ancestor visibility is not weakened.** No learner query was changed. `lib/db/content.ts` and
+  `lib/content/visibility.ts` are untouched; the recursive `contains` rule still requires *every*
+  ancestor to be published+visible. Hiding a Project still hides its children (proven below).
+- **`publishCredential()` still never touches the Project.** No auto-publish, no auto-unhide.
+- **No fake audit event.** The Project is *born* active; it is not "published" by a separate action,
+  so no `project_published` event is written at create time. The `project_created` event simply
+  records the true resulting state (`publication_status: 'published'`, `visibility: 'visible'`).
+- The Project publish/hide/unhide controls remain and still work (tested against a Project that is
+  draft).
+
+**Rationale.** A Project is a container, not learner-facing content — nothing about a Project is
+itself shown to a learner. What a learner can see is gated by the **child's** own draft/published +
+visible state, which is unchanged. So an active Project exposes nothing on its own, while making the
+authoritative demo true.
+
+## 15.2 D6-CX-002 (MEDIUM) — a failed Programme create left a partial write
+
+**Original behaviour (wrong).** `createProgramme()` created and audited the Programme in one
+transaction and then applied the initial credential links in a **separate** call. An invalid initial
+link returned `invalid_link` but left behind a draft Programme row **and** a misleading
+`programme_created` audit event. The code comment even rationalised it ("so link validation failures
+surface as their own error without losing the programme the admin just filled in") — that comment was
+describing the bug.
+
+**Root cause, precisely:** `withTransaction` **commits whatever the callback returns**. Returning
+`{ ok: false }` from inside a transaction therefore *commits* the partial work. Only a **thrown**
+error rolls back.
+
+**Correction.** Programme creation is now **one transaction** covering: slug generation → node insert
+→ `programme_created` audit → credential loading + validation → link insertion →
+`programme_credentials_linked` audit. A `RollbackSignal` error carries the safe `invalid_link` result
+out **while forcing the rollback**.
+
+- Children are loaded from the **database** inside the transaction and validated as trusted rows
+  (missing, soft-deleted and non-credential children are all rejected) via the shared hierarchy
+  validator; self-edges and cycles are refused.
+- Duplicates collapse to first occurrence; positions are contiguous `0..n-1`.
+- Membership is **replaced** (delete-all + re-insert), not upserted, so stale links are removed.
+  `ON CONFLICT DO NOTHING` is not relied upon for correctness.
+- On **any** failure: **no Programme row, no links, no `programme_created` audit, no link audit.**
+- `updateProgramme()` had the same shape (a second transaction plus a duplicate `requireAdmin` via the
+  exported `setProgrammeCredentials`). It now performs the field update, the link replacement and both
+  audit events in **one** transaction too. No exported mutation service calls another.
+- The standalone edit-time `setProgrammeCredentials()` still works and is still atomic — both paths
+  now share one transaction-scoped helper, `applyProgrammeCredentialsInTransaction`.
+- Audit failures are still **not swallowed** (they roll the mutation back).
+- Slug handling is unchanged: the DB unique index remains the final authority and `23505` is caught
+  narrowly. Unrelated transaction failures are **not** converted into slug errors.
+
+## 15.3 An ADDITIONAL bug found while re-running the demo (not reported by Codex)
+
+Reproducing the Programme demo against **real seeded data** surfaced a defect that neither Codex nor
+my own test suite had caught:
+
+**`isUuid()` enforced RFC-4122 version and variant bits** (`[1-5]` / `[89ab]`). The Day 1 seed uses
+readable ids such as `c0000000-0000-0000-0000-000000000001`, whose version nibble is `0`. So the
+guard rejected every seeded id, and **an admin could not link any seeded Micro Credential to a
+Programme** — `validateProgrammeInput` returned `invalid_input`.
+
+My integration fixtures all use `randomUUID()` (genuine v4), which is exactly why the tests passed
+while the real workflow was broken.
+
+**Correction:** `isUuid()` now validates the **shape** (8-4-4-4 hex groups), not RFC semantics. That
+is all this guard needs to do — it keeps non-uuid input out of a parameter cast to `uuid`, and the
+database remains the final authority. Regression tests now cover seed-style ids, all-zero ids,
+uppercase hex, truncated/over-long/non-hex/mis-grouped input, and linking a **real seeded credential**
+end to end.
+
+## 15.4 D6-CX-003 — the demo claim was overstated
+
+**§12 of this note claimed "all 32 demo steps performed … No step was left unperformed", including
+step 17 passing with a 200.** **That claim was wrong**, and Codex was right to call it out. The exact
+sequence could not have produced a visible Credential, because the Project was draft. The service-level
+steps were genuinely executed, but step 17 could only pass because an extra Project-publish step had
+been performed — which the authoritative demo does not contain. I did not notice the contradiction
+with §5 of my own note, which stated the opposite.
+
+The demo has now been **re-run in full against a production build**, following the exact spec sequence
+with **no Project-publish step**. Results are in §15.6.
+
+## 15.5 D6-CX-004 — `verify:all` counts were imprecise
+
+**§10.1 claimed "15 child suites". That is wrong, and it conflated two different things.** The exact
+counts, computed from `package.json`:
+
+- **14 direct child commands** in `verify:all`: `test:all`, `test:reading`, `test:youtube`,
+  `test:olx-map`, `test:olx-parser`, `itest`, `itest:player`, `itest:mcq`, `itest:binding`,
+  `itest:seed-day4`, `itest:certificates`, `itest:admin-content`, `olx:smoke`, `storage:smoke`.
+- **26 leaf commands** once the two aggregates are expanded (`test:all` → 8 unit checks; `itest` → 6
+  integration suites).
+- These are **not** the same as the *assertion* counts printed by each suite (e.g. "174 certificate
+  checks", "214 admin content checks"), which are a third, distinct number.
+
+`verify:all` does **not** include `typecheck`, `lint` or `build`; those are run separately.
+
+## 15.6 The exact demo, re-run after the corrections
+
+Run against a **production build** (`next build` + `next start`). Admin mutations go through the
+production services (the same functions the server actions call); learner results are real HTTP.
+Temporary data used the unique marker `claude-d6-fix-1768435200-*`.
+
+**A separate Project-publish action was NOT used at any point.**
+
+| # | Step | Evidence | Result |
+| --- | --- | --- | --- |
+| — | Create Project (production mutation path) | `PROJECT_STATE=published/visible` | **PASS** — trusted active default |
+| — | Create Credential under it (+ title, code, org, author, about, banner) | `CREDENTIAL_STATE=draft/hidden` | **PASS** |
+| 15 | Draft Credential not learner-visible | `/courses/<slug>` → **404**; absent from `/courses` list | **PASS** |
+| 16 | Publish **only** the Credential | `CREDENTIAL_PUBLISH_OK=true` | **PASS** |
+| 17 | **Credential is now learner-visible** | `/courses/<slug>` → **200**; present in `/courses` list | **PASS** ← was FAIL |
+| 17 | Project unchanged by the Credential publish | `publication_status`, `visibility` **and `updated_at` all identical** before/after | **PASS** |
+| 17 | No fabricated publish audit | `project_published` audits for that Project = **0** | **PASS** |
+| 17 | Banner/title/organisation/about rendered | all four present in the HTML; banner served **200 `image/png`** | **PASS** |
+| 18–19 | Hide the Credential | `/courses/<slug>` → **404**, gone from list | **PASS** |
+| 20 | Unhide the Credential | `/courses/<slug>` → **200**, back in list | **PASS** |
+| — | **Hide the Project** (ancestor rule still enforced) | Credential → **404**, gone from list; the Credential's **own** state unchanged (`published/visible`) | **PASS** |
+| — | Unhide the Project | Credential → **200** | **PASS** |
+| — | Invalid Programme create (non-existent credential id) | returns `invalid_link`; **0 Programme rows, 0 links, 0 create-audit, 0 link-audit** | **PASS** ← was a partial write |
+| 22–25 | Valid Programme create with ordered credentials + banner | committed atomically; `LINK_COUNT=2`, `ORDER_PRESERVED=true`, `POSITIONS=0,1`, `CREATE_AUDIT=1`; created **draft** | **PASS** |
+| 26 | Draft Programme not learner-visible | `/programs/<slug>` → **404** | **PASS** |
+| 27–28 | Publish the Programme | `/programs/<slug>` → **200**; banner rendered; **both** linked credentials listed (incl. the seeded one) | **PASS** |
+| 29 | Hide / unhide the Programme | **404** then **200** | **PASS** |
+| 5, 28 | `/courses`, `/programs` still work | **200**, **200** | **PASS** |
+| 30 | `/admin` blocked for anonymous and learner | **307 → /forbidden** for both (production **and** dev) | **PASS** |
+| 7, 8, 10, 21 | Admin pages reachable by admin | `/admin`, `/admin/projects`, `/admin/credentials`, `/admin/programmes`, `/admin/content`, `/admin/projects/new` all **200** as admin, **307** for anonymous/learner (dev; local-auth is fail-closed in production by design) | **PASS** |
+| 31 | Day 1–5 regression | seeded course **200**; draft **404**; hidden **404**; ancestor-hidden **404**; `/terms` **301 → /tos**; `/learn` anonymous **307** | **PASS** |
+| 32 | Learner UI direction unchanged | micro-programme nav + `r4c-courses-list` card markup present | **PASS** |
+
+**All 32 demo steps pass.** Every step above was actually executed in this correction pass; none is
+carried over from the earlier run.
+
+**Cleanup proven:** all `claude-d6-fix-*` rows removed (`REMAINING_NODES=0`, `REMAINING_AUDIT=0`), and
+the two banner objects this pass created were deleted from `.local-storage`. Seed content was
+re-queried afterwards and is byte-identical to its original state. No pre-existing enrolment,
+certificate, file or audit data was touched.
+
+## 15.7 Commands re-run for this correction
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run db:up` | 0 | container running |
+| `npm run db:wait` | 0 | database ready |
+| `npm run migrate` | 0 | 4 migrations, nothing to apply — **no Day 6 migration added** |
+| `npm run seed:all` | 0 | idempotent |
+| `npm run typecheck` | 0 | clean |
+| `npm run lint` | 0 | clean |
+| `npm run test:admin-content` | 0 | **79** checks (was 71) |
+| `npm run itest:admin-content` | 0 | **214** checks (was 172) |
+| `npm run verify:all` | 0 | **14 direct children / 26 leaf commands**, all passed |
+| `npm run build` | 0 | production build |
+| `git diff --check` | 0 | clean |
+
+Database target for all mutating commands: host `localhost`, port `5433`, database
+`boostmyskills_local`. No credentials or connection strings were printed.
+
+## 15.8 Tests added in this correction
+
+- Project is persisted **active** (published + visible, `published_at` stamped).
+- A form posting `publication_status=draft` / `visibility=hidden` / `status=draft` for a **Project** is
+  **ignored** (trusted active default wins), and a form posting `published`/`visible` for a
+  **Credential** is **ignored** (still draft+hidden). Both directions of the smuggling attempt.
+- Anonymous and learner Project/Programme creates: refused, with **zero** node/link/audit side effects.
+- **The exact demo sequence**: publishing only the Credential makes it learner-visible; the Project row
+  is not modified (`updated_at` unchanged); no `project_published` audit is invented.
+- Hiding the Project hides the published Credential (ancestor rule intact); the Credential's own state
+  is unchanged; unhiding restores it; unhiding the Project does **not** publish a draft child.
+- The Project publish control still works for a Project that is draft.
+- Programme create fails atomically for: a missing credential id, a non-credential node, and a
+  soft-deleted credential — each asserted to leave **no node, no links, no create audit**.
+- **Forced audit failure** during Programme create (injected via a temporary trigger) rolls back the
+  node **and** its links.
+- **Forced link-insert failure** during Programme create rolls back the node **and** the audit.
+- Valid Programme create commits node + ordered links + both audits together; duplicates de-duplicated;
+  positions contiguous.
+- Seeded (non-RFC-v4) credential ids are accepted and can actually be linked; junk uuids still rejected.
+
+The temporary fault-injection triggers/functions are dropped in a `finally` block and were verified
+absent from the database afterwards (0 triggers, 0 functions, 0 leftover rows).
+
+## 15.9 Remaining limitations (unchanged unless noted)
+
+1. **Storage/DB atomicity is compensating, not two-phase.** If a banner is stored and the DB
+   transaction then fails, the object is deleted; if that compensation *also* fails, an unreferenced
+   object remains. It is unreachable (the serving route requires a live `files` row) but is not
+   garbage-collected. **This is now visibly real:** the `.local-storage` banner directory has
+   accumulated objects from test runs whose `files` rows were deleted by test cleanup. Harmless and
+   gitignored, but a storage GC job is a genuine gap.
+2. **No automated route-level HTTP tests.** The HTTP evidence above was produced manually against the
+   running app. Playwright is not installed and no dependency may be added.
+3. **Admin UI was not browser-clicked** — routes were exercised over HTTP, and mutations through the
+   production services the actions call.
+4. **`next dev` exposes internal ids in its RSC payload** on the public certificate page. Verified
+   **not** to reproduce in the production build. Pre-existing Day 5 dev-mode behaviour; no Day 5 code
+   was changed.
+5. No image processing/dimension enforcement; no delete UI; reorder UI is Day 7+; S3/B2 remains a stub.
+
+## 15.10 Status
+
+- **No migration was added.** All corrections fit the existing schema.
+- **No dependency or lockfile change.** No seed or historical migration touched.
+- **No Day 7+ work.**
+- **No secrets printed or committed.**
+- **No tag created. Nothing pushed.**
+- **The verdict remains GO AFTER FIXES.** It is not GO, and must not be treated as GO, until Codex
+  independently re-reviews this correction commit.

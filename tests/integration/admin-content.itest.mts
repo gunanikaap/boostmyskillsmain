@@ -39,7 +39,11 @@ import {
   getPublishReadiness,
 } from "@/lib/admin/content/publishing";
 import { uploadBanner } from "@/lib/admin/content/bannerUpload";
-import { performCreateProject, type AdminActionDeps } from "@/lib/admin/content/adminActions";
+import {
+  performCreateProject,
+  performCreateCredential,
+  type AdminActionDeps,
+} from "@/lib/admin/content/adminActions";
 import { enrollUserInProgramme } from "@/lib/enrollments/enrollInProgramme";
 import { issueCertificateIfEligible } from "@/lib/certificates/issue";
 
@@ -132,12 +136,16 @@ async function main(): Promise<void> {
     };
     const fd = new FormData();
     fd.set("title", `Action Project ${tag}`);
-    // A client trying to smuggle identity/state through the form:
+    // A client trying to smuggle identity/state through the form. The Project's
+    // trusted default is active (published+visible), so this form tries to force
+    // the OPPOSITE — proving the persisted state comes from the server, not the
+    // client, in the direction the client would actually want to subvert.
     fd.set("userId", fx.learnerId);
     fd.set("actorId", fx.learnerId);
     fd.set("role", "admin");
-    fd.set("publication_status", "published");
-    fd.set("visibility", "visible");
+    fd.set("publication_status", "draft");
+    fd.set("visibility", "hidden");
+    fd.set("status", "draft");
 
     const actionResult = await performCreateProject(fd, spyDeps);
     check("the action called requireAdmin() before mutating", guardCalled === 1);
@@ -150,13 +158,44 @@ async function main(): Promise<void> {
       [smuggledId],
     );
     check(
-      "a 'published' status posted in FormData was IGNORED (still draft)",
-      smuggled[0].publication_status === "draft",
+      "a 'draft' status posted in FormData was IGNORED (Project is the trusted active default)",
+      smuggled[0].publication_status === "published",
     );
     check(
-      "a 'visible' visibility posted in FormData was IGNORED (still hidden)",
-      smuggled[0].visibility === "hidden",
+      "a 'hidden' visibility posted in FormData was IGNORED (Project is trusted visible)",
+      smuggled[0].visibility === "visible",
     );
+
+    // And the mirror image: a client CANNOT force a Credential to be published.
+    const credFd = new FormData();
+    credFd.set("title", `Smuggle Credential ${tag}`);
+    credFd.set("code", "MC-SMG");
+    credFd.set("organisation", "Res4City");
+    credFd.set("author", "A");
+    credFd.set("summary", "Attempting to be born published.");
+    credFd.set("projectId", smuggledId);
+    credFd.set("publication_status", "published");
+    credFd.set("visibility", "visible");
+    credFd.set("status", "published");
+
+    const credAction = await performCreateCredential(credFd, spyDeps);
+    const smuggledCredId =
+      credAction.redirectTo.split("/admin/credentials/")[1]?.split("?")[0] ?? "";
+    if (smuggledCredId) {
+      createdNodeIds.push(smuggledCredId);
+      const sc = await query<{ publication_status: string; visibility: string }>(
+        `SELECT publication_status, visibility FROM content_nodes WHERE id = $1`,
+        [smuggledCredId],
+      );
+      check(
+        "a 'published' status posted for a CREDENTIAL was IGNORED (still draft)",
+        sc[0].publication_status === "draft",
+      );
+      check(
+        "a 'visible' visibility posted for a CREDENTIAL was IGNORED (still hidden)",
+        sc[0].visibility === "hidden",
+      );
+    }
 
     // -----------------------------------------------------------------------
     section("Project create / edit (tests 29, 32):");
@@ -171,8 +210,12 @@ async function main(): Promise<void> {
     const project = projectResult.value;
     createdNodeIds.push(project.id);
 
-    check("the new Project is draft", project.publication_status === "draft");
-    check("the new Project is hidden", project.visibility === "hidden");
+    // D6-CX-001: a Project is a container, not learner-facing content. It is born
+    // ACTIVE so that publishing a Credential under it is sufficient to make the
+    // Credential visible — which is exactly what the authoritative demo requires.
+    check("the new Project is PUBLISHED (trusted active default)", project.publication_status === "published");
+    check("the new Project is VISIBLE (trusted active default)", project.visibility === "visible");
+    check("the new Project has published_at stamped", project.published_at !== null);
     check("the Project slug was generated from the title", project.slug.startsWith("it-admin-project-"));
 
     const renamed = await updateProject(adminId, project.id, {
@@ -181,7 +224,14 @@ async function main(): Promise<void> {
       summary: "Edited.",
     });
     check("admin CAN edit a Project", renamed.ok && renamed.value.title.endsWith("v2"));
-    check("editing did not publish the Project", renamed.ok && renamed.value.publication_status === "draft");
+    check(
+      "editing a Project cannot change its publication state (still published)",
+      renamed.ok && renamed.value.publication_status === "published",
+    );
+    check(
+      "editing a Project cannot change its visibility (still visible)",
+      renamed.ok && renamed.value.visibility === "visible",
+    );
 
     const fetched = await getAdminProject(adminId, project.id);
     check("admin can read the Project back", fetched.ok && fetched.value.id === project.id);
@@ -421,26 +471,69 @@ async function main(): Promise<void> {
     // -----------------------------------------------------------------------
     section("Publish / hide / unhide a credential (tests 43-48, 41):");
 
+    // Snapshot the Project BEFORE publishing the credential, so we can prove the
+    // credential publish does not touch its ancestor (no auto-publish/unhide).
+    const projectBefore = await query<{
+      publication_status: string;
+      visibility: string;
+      published_at: string | null;
+      updated_at: string;
+    }>(
+      `SELECT publication_status, visibility, published_at, updated_at
+         FROM content_nodes WHERE id = $1`,
+      [project.id],
+    );
+
     const published = await publishNode(adminId, "credential", credential.id);
     check("admin CAN publish a Micro Credential", published.ok);
     check("publishing sets published", published.ok && published.value.publication_status === "published");
     check("publishing sets visible", published.ok && published.value.visibility === "visible");
     check("published_at was stamped", published.ok && published.value.published_at !== null);
 
-    // The project is still draft+hidden, so the ancestor rule must STILL hide the
-    // credential. This is the ancestor-visibility invariant.
-    const blockedByAncestor = await getPublishedCredentialBySlug(credential.slug);
+    // *** D6-CX-001 — THE EXACT SPEC SEQUENCE (demo steps 9-17) ***
+    // Create Project -> create Credential -> publish ONLY the Credential.
+    // No Project publish action is called anywhere above. The Credential must now
+    // be learner-visible.
+    const liveCredential = await getPublishedCredentialBySlug(credential.slug);
     check(
-      "a published credential under a DRAFT project is still NOT learner-visible (ancestor rule)",
-      blockedByAncestor === null,
+      "EXACT DEMO: publishing ONLY the Credential makes it learner-visible (no Project publish step)",
+      liveCredential !== null,
     );
 
-    // Publish the project so the whole chain is live.
-    const projectPublished = await publishNode(adminId, "project", project.id);
-    check("admin CAN publish the parent Project", projectPublished.ok);
+    // ...and the Credential publication must not have modified the Project at all.
+    const projectAfter = await query<{
+      publication_status: string;
+      visibility: string;
+      published_at: string | null;
+      updated_at: string;
+    }>(
+      `SELECT publication_status, visibility, published_at, updated_at
+         FROM content_nodes WHERE id = $1`,
+      [project.id],
+    );
+    check(
+      "publishing the Credential did NOT change the Project's publication_status",
+      projectAfter[0].publication_status === projectBefore[0].publication_status,
+    );
+    check(
+      "publishing the Credential did NOT change the Project's visibility",
+      projectAfter[0].visibility === projectBefore[0].visibility,
+    );
+    check(
+      "publishing the Credential did NOT touch the Project row at all (updated_at unchanged)",
+      String(projectAfter[0].updated_at) === String(projectBefore[0].updated_at),
+    );
 
-    const liveCredential = await getPublishedCredentialBySlug(credential.slug);
-    check("a PUBLISHED credential (with a published ancestor) IS visible to learners", liveCredential !== null);
+    // No project_published audit event was fabricated to simulate the active default.
+    const projectPublishAudits = await query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM audit_events
+        WHERE entity_id = $1 AND action = 'project_published'`,
+      [project.id],
+    );
+    check(
+      "no project_published audit event was invented (the Project was born active, not published)",
+      projectPublishAudits[0].n === 0,
+    );
     check("the learner sees the banner", liveCredential?.banner_url === fileRow[0].public_url);
     check("the learner sees the title", liveCredential?.title === credential.title);
     check("the learner sees the organisation", liveCredential?.organisation === "Res4City");
@@ -678,6 +771,8 @@ async function main(): Promise<void> {
     // -----------------------------------------------------------------------
     section("Ancestor-hidden content stays blocked:");
 
+    // An ACTIVE Project still gates its children: hiding it must hide them. This is
+    // the invariant that proves the D6-CX-001 fix did not weaken ancestor visibility.
     await hideNode(adminId, "project", project.id);
     const ancestorHidden = await getPublishedCredentialBySlug(credential.slug);
     check(
@@ -692,10 +787,69 @@ async function main(): Promise<void> {
       "the credential's own state was NOT modified by hiding its ancestor",
       stillPublished[0].publication_status === "published" && stillPublished[0].visibility === "visible",
     );
+
+    // A DRAFT credential under the same project must stay invisible either way.
+    const draftUnderProject = await createCredential(adminId, {
+      title: `Draft Under Project ${tag}`,
+      code: "MC-DUP",
+      organisation: "Res4City",
+      author: "A",
+      projectId: project.id,
+      summary: "Stays draft throughout.",
+    });
+    if (draftUnderProject.ok) createdNodeIds.push(draftUnderProject.value.id);
+
     await unhideNode(adminId, "project", project.id);
     check(
-      "unhiding the project restores the credential to learners",
+      "unhiding the project restores the PUBLISHED credential to learners",
       (await getPublishedCredentialBySlug(credential.slug)) !== null,
+    );
+    check(
+      "unhiding the project did NOT publish the DRAFT credential under it",
+      draftUnderProject.ok &&
+        (await getPublishedCredentialBySlug(draftUnderProject.value.slug)) === null,
+    );
+    if (draftUnderProject.ok) {
+      const draftState = await query<{ publication_status: string }>(
+        `SELECT publication_status FROM content_nodes WHERE id = $1`,
+        [draftUnderProject.value.id],
+      );
+      check(
+        "the draft child is still draft after the project was unhidden",
+        draftState[0].publication_status === "draft",
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    section("The Project publish control still works (for a Project that IS draft):");
+
+    // New Projects are born active, but the publish/hide/unhide controls remain and
+    // must still work for a Project that is draft for any reason (e.g. seeded, or
+    // archived). Drive it directly rather than fabricating a publish in the normal
+    // create flow.
+    const draftProjectResult = await createProject(adminId, {
+      title: `Draft Project ${tag}`,
+      organisation: "Res4City",
+      summary: "Forced to draft to exercise the publish control.",
+    });
+    if (!draftProjectResult.ok) throw new Error("setup failed");
+    const draftProject = draftProjectResult.value;
+    createdNodeIds.push(draftProject.id);
+
+    await query(
+      `UPDATE content_nodes
+          SET publication_status = 'draft', visibility = 'hidden', published_at = NULL
+        WHERE id = $1`,
+      [draftProject.id],
+    );
+
+    const projectPublish = await publishNode(adminId, "project", draftProject.id);
+    check("admin CAN publish a draft Project", projectPublish.ok);
+    check(
+      "publishing a draft Project makes it published+visible",
+      projectPublish.ok &&
+        projectPublish.value.publication_status === "published" &&
+        projectPublish.value.visibility === "visible",
     );
 
     // -----------------------------------------------------------------------
@@ -1010,6 +1164,272 @@ async function main(): Promise<void> {
     check("no malformed audit row was written", orphanAudit[0].n === 0);
 
     // -----------------------------------------------------------------------
+    section("Seeded credentials can be linked (regression: RFC-strict uuid guard):");
+
+    // The Day 1 seed uses readable ids like c0000000-0000-0000-0000-000000000001,
+    // whose RFC version/variant nibbles are 0. The uuid guard used to require a
+    // real v4, so linking ANY seeded credential to a programme failed with
+    // invalid_input. The fixtures all use randomUUID(), which hid it — this test
+    // uses the actual seeded row.
+    const seeded = await query<{ id: string; slug: string }>(
+      `SELECT id, slug FROM content_nodes
+        WHERE node_type = 'credential' AND slug = 'advanced-design-of-sustainable-cities'
+        LIMIT 1`,
+    );
+    if (seeded.length === 1) {
+      check(
+        "the seeded credential id is NOT an RFC-v4 uuid (that is the point)",
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(seeded[0].id),
+      );
+
+      const seedLinkProgramme = await createProgramme(adminId, {
+        title: `Seed Link ${tag}`,
+        organisation: "Res4City",
+        summary: "Links a real seeded credential.",
+        slug: `seed-link-${tag}`,
+        credentialIds: [seeded[0].id],
+      });
+      check("a Programme CAN be created linking a SEEDED credential", seedLinkProgramme.ok);
+      if (seedLinkProgramme.ok) {
+        createdNodeIds.push(seedLinkProgramme.value.id);
+        const seedLinks = await query<{ child_id: string }>(
+          `SELECT child_id FROM content_links
+            WHERE parent_id = $1 AND relation = 'includes'`,
+          [seedLinkProgramme.value.id],
+        );
+        check("  -> the seeded credential is actually linked", seedLinks[0]?.child_id === seeded[0].id);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    section("D6-CX-002 — Programme create is ATOMIC (node + links + audit):");
+
+    // Helper: has ANY trace of a programme with this slug survived?
+    const programmeResidue = async (slug: string) => {
+      const nodes = await query<{ id: string }>(
+        `SELECT id FROM content_nodes WHERE slug = $1 AND node_type = 'programme'`,
+        [slug],
+      );
+      const links = await query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM content_links
+          WHERE parent_id = ANY($1::uuid[]) AND relation = 'includes'`,
+        [nodes.map((n) => n.id)],
+      );
+      const audits = await query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit_events
+          WHERE entity_id = ANY($1::uuid[])`,
+        [nodes.map((n) => n.id)],
+      );
+      // Also catch a create audit that somehow references no surviving node.
+      const createAudits = await query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit_events
+          WHERE action = 'programme_created' AND diff->>'slug' = $1`,
+        [slug],
+      );
+      return {
+        nodes: nodes.length,
+        links: links[0].n,
+        audits: audits[0].n,
+        createAudits: createAudits[0].n,
+      };
+    };
+
+    // (a) Invalid initial link: a random (non-existent) credential id.
+    const slugMissing = `cx2-missing-${tag}`;
+    const failMissing = await createProgramme(adminId, {
+      title: `CX2 Missing ${tag}`,
+      organisation: "Res4City",
+      summary: "Should never be persisted.",
+      slug: slugMissing,
+      credentialIds: [randomUUID()],
+    });
+    check(
+      "create with a MISSING credential id returns invalid_link",
+      !failMissing.ok && failMissing.code === "invalid_link",
+    );
+    const rMissing = await programmeResidue(slugMissing);
+    check("  -> no Programme row remains", rMissing.nodes === 0);
+    check("  -> no content_links remain", rMissing.links === 0);
+    check("  -> no programme_created audit remains", rMissing.createAudits === 0);
+
+    // (b) Invalid initial link: a real node that is NOT a credential (a project).
+    const slugWrongType = `cx2-wrongtype-${tag}`;
+    const failWrongType = await createProgramme(adminId, {
+      title: `CX2 WrongType ${tag}`,
+      organisation: "Res4City",
+      summary: "Should never be persisted.",
+      slug: slugWrongType,
+      credentialIds: [project.id],
+    });
+    check(
+      "create with a NON-CREDENTIAL node id returns invalid_link",
+      !failWrongType.ok && failWrongType.code === "invalid_link",
+    );
+    const rWrong = await programmeResidue(slugWrongType);
+    check("  -> no Programme row remains", rWrong.nodes === 0);
+    check("  -> no content_links remain", rWrong.links === 0);
+    check("  -> no programme_created audit remains", rWrong.createAudits === 0);
+
+    // (c) Invalid initial link: a SOFT-DELETED credential.
+    const softDelResult = await createCredential(adminId, {
+      title: `CX2 SoftDel ${tag}`,
+      code: "MC-CX2",
+      organisation: "Res4City",
+      author: "A",
+      projectId: project.id,
+      summary: "Will be soft-deleted.",
+    });
+    if (softDelResult.ok) {
+      createdNodeIds.push(softDelResult.value.id);
+      await query(`UPDATE content_nodes SET deleted_at = now() WHERE id = $1`, [softDelResult.value.id]);
+
+      const slugDeleted = `cx2-deleted-${tag}`;
+      const failDeleted = await createProgramme(adminId, {
+        title: `CX2 Deleted ${tag}`,
+        organisation: "Res4City",
+        summary: "Should never be persisted.",
+        slug: slugDeleted,
+        credentialIds: [softDelResult.value.id],
+      });
+      check(
+        "create with a SOFT-DELETED credential returns invalid_link",
+        !failDeleted.ok && failDeleted.code === "invalid_link",
+      );
+      const rDel = await programmeResidue(slugDeleted);
+      check("  -> no Programme row remains", rDel.nodes === 0);
+      check("  -> no programme_created audit remains", rDel.createAudits === 0);
+    }
+
+    // (d) A learner/anonymous create attempt leaves nothing at all.
+    const slugLearner = `cx2-learner-${tag}`;
+    const failLearner = await createProgramme(fx.learnerId, {
+      title: `CX2 Learner ${tag}`,
+      organisation: "Res4City",
+      summary: "Should never be persisted.",
+      slug: slugLearner,
+      credentialIds: [credential.id],
+    });
+    check("a LEARNER cannot create a Programme", !failLearner.ok && failLearner.code === "forbidden");
+    const rLearner = await programmeResidue(slugLearner);
+    check("  -> learner attempt left no node, no links, no audit", rLearner.nodes === 0 && rLearner.createAudits === 0);
+
+    // (e) FORCED AUDIT FAILURE during create must roll back the node AND its links.
+    // A temporary trigger raises on the audit insert for this one slug only.
+    const slugAuditFail = `cx2-auditfail-${tag}`;
+    await query(`
+      CREATE OR REPLACE FUNCTION it_cx2_audit_boom() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action = 'programme_created' AND NEW.diff->>'slug' LIKE 'cx2-auditfail-%' THEN
+          RAISE EXCEPTION 'injected audit failure';
+        END IF;
+        RETURN NEW;
+      END; $$ LANGUAGE plpgsql;
+    `);
+    await query(`DROP TRIGGER IF EXISTS it_cx2_audit_boom_trg ON audit_events`);
+    await query(`
+      CREATE TRIGGER it_cx2_audit_boom_trg BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION it_cx2_audit_boom();
+    `);
+
+    let auditFailThrew = false;
+    try {
+      await createProgramme(adminId, {
+        title: `CX2 AuditFail ${tag}`,
+        organisation: "Res4City",
+        summary: "Should never be persisted.",
+        slug: slugAuditFail,
+        credentialIds: [credential.id],
+      });
+    } catch {
+      auditFailThrew = true; // an unexpected DB error propagates (it is not swallowed)
+    }
+    check("a forced AUDIT failure is not swallowed", auditFailThrew);
+    const rAudit = await programmeResidue(slugAuditFail);
+    check("  -> forced audit failure rolled back the Programme node", rAudit.nodes === 0);
+    check("  -> forced audit failure rolled back its initial links", rAudit.links === 0);
+    check("  -> no programme_created audit survived", rAudit.createAudits === 0);
+
+    await query(`DROP TRIGGER IF EXISTS it_cx2_audit_boom_trg ON audit_events`);
+
+    // (f) FORCED LINK-INSERT FAILURE during create must roll back node AND audit.
+    const slugLinkFail = `cx2-linkfail-${tag}`;
+    await query(`
+      CREATE OR REPLACE FUNCTION it_cx2_link_boom() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.relation = 'includes' AND NEW.child_id = '${credential.id}'::uuid THEN
+          RAISE EXCEPTION 'injected link failure';
+        END IF;
+        RETURN NEW;
+      END; $$ LANGUAGE plpgsql;
+    `);
+    await query(`DROP TRIGGER IF EXISTS it_cx2_link_boom_trg ON content_links`);
+    await query(`
+      CREATE TRIGGER it_cx2_link_boom_trg BEFORE INSERT ON content_links
+      FOR EACH ROW EXECUTE FUNCTION it_cx2_link_boom();
+    `);
+
+    let linkFailThrew = false;
+    try {
+      await createProgramme(adminId, {
+        title: `CX2 LinkFail ${tag}`,
+        organisation: "Res4City",
+        summary: "Should never be persisted.",
+        slug: slugLinkFail,
+        credentialIds: [credential.id],
+      });
+    } catch {
+      linkFailThrew = true;
+    }
+    check("a forced LINK-INSERT failure is not swallowed", linkFailThrew);
+    const rLink = await programmeResidue(slugLinkFail);
+    check("  -> forced link failure rolled back the Programme node", rLink.nodes === 0);
+    check("  -> forced link failure left no links", rLink.links === 0);
+    check("  -> forced link failure rolled back the programme_created audit", rLink.createAudits === 0);
+
+    await query(`DROP TRIGGER IF EXISTS it_cx2_link_boom_trg ON content_links`);
+    await query(`DROP FUNCTION IF EXISTS it_cx2_audit_boom()`);
+    await query(`DROP FUNCTION IF EXISTS it_cx2_link_boom()`);
+
+    // (g) The HAPPY path still commits node + ordered links + audit together.
+    const slugOk = `cx2-ok-${tag}`;
+    const okProgramme = await createProgramme(adminId, {
+      title: `CX2 OK ${tag}`,
+      organisation: "Res4City",
+      summary: "Valid programme with ordered links.",
+      slug: slugOk,
+      credentialIds: [fx.credentialId, credential.id, fx.credentialId], // dup on purpose
+    });
+    check("a VALID Programme create with initial links succeeds", okProgramme.ok);
+    if (okProgramme.ok) {
+      createdNodeIds.push(okProgramme.value.id);
+      check("  -> the created Programme is draft", okProgramme.value.publication_status === "draft");
+
+      const okLinks = await query<{ child_id: string; position: number }>(
+        `SELECT child_id, position FROM content_links
+          WHERE parent_id = $1 AND relation = 'includes' ORDER BY position`,
+        [okProgramme.value.id],
+      );
+      check("  -> duplicate input was de-duplicated (2 links, not 3)", okLinks.length === 2);
+      check("  -> supplied ORDER is preserved (first = first supplied)", okLinks[0].child_id === fx.credentialId);
+      check("  -> supplied ORDER is preserved (second)", okLinks[1].child_id === credential.id);
+      check("  -> positions are contiguous 0,1", okLinks.map((l) => l.position).join(",") === "0,1");
+
+      const okAudit = await query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit_events
+          WHERE entity_id = $1 AND action = 'programme_created'`,
+        [okProgramme.value.id],
+      );
+      check("  -> the programme_created audit committed with it", okAudit[0].n === 1);
+
+      const okLinkAudit = await query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit_events
+          WHERE entity_id = $1 AND action = 'programme_credentials_linked'`,
+        [okProgramme.value.id],
+      );
+      check("  -> the link audit committed with it", okLinkAudit[0].n === 1);
+    }
+
+    // -----------------------------------------------------------------------
     section("Day 5 certificate issuance is unaffected by the admin-created credential:");
 
     // An ineligible/unknown learner must never receive a certificate for a
@@ -1031,6 +1451,13 @@ async function main(): Promise<void> {
     );
     check("no certificate row was created for the unknown learner", ghostCerts[0].n === 0);
   } finally {
+    // Remove the temporary fault-injection triggers even if a check threw early,
+    // so a failed run can never leave them attached to a shared table.
+    await query(`DROP TRIGGER IF EXISTS it_cx2_audit_boom_trg ON audit_events`).catch(() => {});
+    await query(`DROP TRIGGER IF EXISTS it_cx2_link_boom_trg ON content_links`).catch(() => {});
+    await query(`DROP FUNCTION IF EXISTS it_cx2_audit_boom()`).catch(() => {});
+    await query(`DROP FUNCTION IF EXISTS it_cx2_link_boom()`).catch(() => {});
+
     // Remove Day 6 rows first (the fixture cleanup only knows its own ids).
     await query(`DELETE FROM audit_events WHERE actor_id = ANY($1::uuid[])`, [
       [adminId, inactiveAdminId, fx.learnerId, fx.otherLearnerId],

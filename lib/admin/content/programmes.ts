@@ -97,7 +97,22 @@ export async function createProgramme(
     return { ok: false, code: "invalid_input", fieldErrors: validation.errors };
   }
 
+  // Normalise the requested links BEFORE opening the transaction (pure checks only).
+  const requested = input.credentialIds ?? [];
+  if (requested.some((id) => !isUuid(id))) {
+    return {
+      ok: false,
+      code: "invalid_input",
+      fieldErrors: { credentialIds: "One or more selected Micro Credentials are invalid." },
+    };
+  }
+
   try {
+    // ONE transaction for the whole create: node + links + audit. If any step
+    // fails — including an invalid initial link — everything rolls back and NO
+    // programme row, NO links and NO programme_created audit event survive.
+    // (Codex D6-CX-002: the previous version created and audited the programme in
+    // one transaction and linked afterwards, so a bad link left an orphan draft.)
     const created = await withTransaction(async (tx) => {
       const slug = await generateUniqueSlug("programme", input.slug || input.title, {}, tx);
       const node = await insertNode(
@@ -108,9 +123,11 @@ export async function createProgramme(
           code: input.code?.trim() || null,
           organisation: input.organisation.trim(),
           summary: input.summary.trim(),
+          // Programmes are always born draft+hidden (Step 4). Unchanged.
         },
         tx,
       );
+
       await recordAuditEvent(
         actor.value.id,
         "programme_created",
@@ -119,17 +136,18 @@ export async function createProgramme(
         { slug: node.slug, publication_status: node.publication_status }, // always 'draft'
         tx,
       );
+
+      if (requested.length > 0) {
+        // Throws RollbackSignal on an invalid link, which aborts this transaction.
+        await applyProgrammeCredentialsInTransaction(actor.value.id, node, requested, tx);
+      }
+
       return node;
     });
 
-    // Link after creation so link validation failures surface as their own error
-    // without losing the programme the admin just filled in.
-    if (input.credentialIds && input.credentialIds.length > 0) {
-      const linked = await setProgrammeCredentials(actorId, created.id, input.credentialIds);
-      if (!linked.ok) return linked;
-    }
     return { ok: true, value: created };
   } catch (err) {
+    if (err instanceof RollbackSignal) return err.result; // safe error; nothing was committed
     if (isUniqueViolation(err)) return { ok: false, code: "slug_taken" };
     throw err;
   }
@@ -151,9 +169,22 @@ export async function updateProgramme(
   const existing = await getNodeById("programme", id);
   if (!existing) return { ok: false, code: "not_found" };
 
-  let updated: AdminNode;
+  const requested = input.credentialIds;
+  if (requested && requested.some((cid) => !isUuid(cid))) {
+    return {
+      ok: false,
+      code: "invalid_input",
+      fieldErrors: { credentialIds: "One or more selected Micro Credentials are invalid." },
+    };
+  }
+
   try {
-    const result = await withTransaction(async (tx) => {
+    // ONE transaction for the field update, the link replacement and both audit
+    // events — so an invalid link cannot leave the field edit committed while the
+    // membership change is rejected. (Previously this called the exported
+    // setProgrammeCredentials afterwards: a second transaction, a second
+    // requireAdmin, and a window for a partial update. Same class as D6-CX-002.)
+    const updated = await withTransaction(async (tx) => {
       const slug = input.slug
         ? await generateUniqueSlug("programme", input.slug, { excludeId: id }, tx)
         : existing.slug;
@@ -170,7 +201,7 @@ export async function updateProgramme(
         },
         tx,
       );
-      if (!node) return null;
+      if (!node) throw new RollbackSignal({ ok: false, code: "not_found" });
 
       await recordAuditEvent(
         actor.value.id,
@@ -197,20 +228,19 @@ export async function updateProgramme(
         },
         tx,
       );
+
+      if (requested) {
+        await applyProgrammeCredentialsInTransaction(actor.value.id, node, requested, tx);
+      }
       return node;
     });
-    if (!result) return { ok: false, code: "not_found" };
-    updated = result;
+
+    return { ok: true, value: updated };
   } catch (err) {
+    if (err instanceof RollbackSignal) return err.result;
     if (isUniqueViolation(err)) return { ok: false, code: "slug_taken" };
     throw err;
   }
-
-  if (input.credentialIds) {
-    const linked = await setProgrammeCredentials(actorId, id, input.credentialIds);
-    if (!linked.ok) return linked;
-  }
-  return { ok: true, value: updated };
 }
 
 /**
@@ -258,49 +288,107 @@ export async function setProgrammeCredentials(
     };
   }
 
+  try {
+    return await withTransaction(async (tx) => {
+      const programme = await getNodeById("programme", programmeId, tx);
+      if (!programme) throw new RollbackSignal({ ok: false, code: "not_found" });
+
+      const linked = await applyProgrammeCredentialsInTransaction(
+        actor.value.id,
+        programme,
+        credentialIdsInOrder,
+        tx,
+      );
+      return { ok: true as const, value: { linked } };
+    });
+  } catch (err) {
+    if (err instanceof RollbackSignal) return err.result;
+    throw err;
+  }
+}
+
+/**
+ * Carries a safe failure result OUT of a transaction while forcing it to ROLL BACK.
+ *
+ * This exists because `withTransaction` commits whatever the callback returns —
+ * so returning `{ ok: false }` from inside would COMMIT the partial work. Only a
+ * thrown error rolls back. This is exactly the mistake behind Codex D6-CX-002.
+ */
+class RollbackSignal extends Error {
+  readonly result: AdminResult<never>;
+  constructor(result: AdminResult<never>) {
+    super("rollback");
+    this.name = "RollbackSignal";
+    this.result = result;
+  }
+}
+
+/**
+ * Validate and atomically replace a programme's credential membership, INSIDE the
+ * caller's transaction. Shared by createProgramme (initial links) and
+ * setProgrammeCredentials (edit-time replacement), so both paths are identical
+ * and neither can drift.
+ *
+ * The caller must already have authorized the actor — `actorUserId` is trusted
+ * here and is NOT re-derived (no repeated requireAdmin inside one mutation), and
+ * `programme` is a row already loaded from the database inside this transaction.
+ *
+ * Guarantees:
+ *   - children are loaded from the DB and validated as TRUSTED rows (never from
+ *     anything the client asserted): missing, soft-deleted and non-credential
+ *     children are rejected;
+ *   - the shared hierarchy validator gates every edge; self edges and cycles are
+ *     refused;
+ *   - duplicates collapse to first occurrence, preserving the admin's order;
+ *   - membership is REPLACED (delete-all + re-insert), so stale links are removed;
+ *   - positions are contiguous 0..n-1 — no gaps;
+ *   - the audit event is written on the SAME transaction.
+ *
+ * Throws RollbackSignal on any validation failure, aborting the whole enclosing
+ * transaction — so a failed link can never leave a partially-written programme.
+ */
+async function applyProgrammeCredentialsInTransaction(
+  actorUserId: string,
+  programme: AdminNode,
+  credentialIdsInOrder: string[],
+  tx: Queryable,
+): Promise<string[]> {
   // De-duplicate deterministically, preserving first-occurrence order, so
-  // positions are contiguous and a repeated id cannot open a gap.
+  // positions stay contiguous and a repeated id cannot open a gap.
   const desired = [...new Set(credentialIdsInOrder)];
 
-  return withTransaction(async (tx) => {
-    // (1) the parent, re-read inside the transaction.
-    const programme = await getNodeById("programme", programmeId, tx);
-    if (!programme) return { ok: false as const, code: "not_found" as const };
+  // Load every child from the database in one query.
+  const children = await getNodesByIds(desired, tx);
+  const byId = new Map(children.map((c) => [c.id, c]));
 
-    // (3) all children in one query, from the database.
-    const children = await getNodesByIds(desired, tx);
-    const byId = new Map(children.map((c) => [c.id, c]));
+  // Validate everything BEFORE any write.
+  const ancestors = await getAncestorIds(programme.id, tx);
+  for (const credentialId of desired) {
+    const child = byId.get(credentialId);
+    if (!child) throw new RollbackSignal({ ok: false, code: "invalid_link" }); // missing or soft-deleted
 
-    // (4) + (5) validate every child against its TRUSTED row before any write.
-    const ancestors = await getAncestorIds(programme.id, tx);
-    for (const credentialId of desired) {
-      const child = byId.get(credentialId);
-      if (!child) return { ok: false as const, code: "invalid_link" as const }; // missing or deleted
+    const edge = validateHierarchyEdge(programme.node_type, child.node_type, "includes");
+    if (!edge.ok) throw new RollbackSignal({ ok: false, code: "invalid_link" }); // e.g. a project or unit
 
-      const edge = validateHierarchyEdge(programme.node_type, child.node_type, "includes");
-      if (!edge.ok) return { ok: false as const, code: "invalid_link" as const }; // e.g. a project or unit
-
-      if (edgeWouldCycle(programme.id, child.id, ancestors)) {
-        return { ok: false as const, code: "invalid_link" as const };
-      }
+    if (edgeWouldCycle(programme.id, child.id, ancestors)) {
+      throw new RollbackSignal({ ok: false, code: "invalid_link" });
     }
+  }
 
-    // (6) + (7) atomic replace with contiguous positions.
-    await deleteAllLinks(programme.id, "includes", tx);
-    for (let i = 0; i < desired.length; i++) {
-      await linkNodes(programme.id, desired[i], "includes", i, tx);
-    }
+  // Atomic replace with contiguous positions.
+  await deleteAllLinks(programme.id, "includes", tx);
+  for (let i = 0; i < desired.length; i++) {
+    await linkNodes(programme.id, desired[i], "includes", i, tx);
+  }
 
-    // (9) audit on the same transaction.
-    await recordAuditEvent(
-      actor.value.id,
-      "programme_credentials_linked",
-      "programme",
-      programme.id,
-      { credential_ids: desired, count: desired.length },
-      tx,
-    );
+  await recordAuditEvent(
+    actorUserId,
+    "programme_credentials_linked",
+    "programme",
+    programme.id,
+    { credential_ids: desired, count: desired.length },
+    tx,
+  );
 
-    return { ok: true as const, value: { linked: desired } };
-  });
+  return desired;
 }

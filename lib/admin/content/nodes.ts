@@ -122,6 +122,26 @@ export async function generateUniqueSlug(
   return `${base}-${Date.now().toString(36)}`;
 }
 
+/**
+ * The ONLY two initial states a new content node may be born in.
+ *
+ * This is a closed internal union, not a status field. It is chosen by the
+ * service (server-side) and can NEVER originate from client input: no caller in
+ * lib/admin/content/adminActions.ts reads any status/visibility/published value
+ * out of FormData, so there is no path from a form to this value. Arbitrary
+ * publication state is still not writable — `updateNodeFields` cannot touch
+ * publication_status, visibility or deleted_at at all, and only `publishing.ts`
+ * performs state transitions.
+ */
+export type InitialNodeState = "draft_hidden" | "active_visible";
+
+const INITIAL_STATE_SQL: Readonly<
+  Record<InitialNodeState, { publication: "draft" | "published"; visibility: "hidden" | "visible" }>
+> = {
+  draft_hidden: { publication: "draft", visibility: "hidden" },
+  active_visible: { publication: "published", visibility: "visible" },
+};
+
 export interface InsertNodeInput {
   nodeType: AdminNodeType;
   slug: string;
@@ -130,22 +150,39 @@ export interface InsertNodeInput {
   organisation?: string | null;
   summary?: string | null;
   metadata?: AdminNodeMetadata;
+  /**
+   * Trusted, service-selected initial state. Defaults to draft_hidden, which is
+   * what Credentials and Programmes must always use (Day 6 Step 4). Only the
+   * Project service passes `active_visible` — see lib/admin/content/projects.ts.
+   */
+  initialState?: InitialNodeState;
 }
 
 /**
- * Insert a content node. publication_status and visibility are NOT accepted from
- * the caller: every node is born draft+hidden (the column defaults), and only the
- * publishing service may move it. A "status" field posted by a form is ignored.
+ * Insert a content node.
+ *
+ * publication_status and visibility are NOT accepted as free values from the
+ * caller: the caller may only choose between the two named trusted states above.
+ * A "status", "publication_status" or "visibility" field posted by a form is
+ * never read anywhere, so it cannot influence the persisted state.
+ *
+ * `published_at` is stamped only for an `active_visible` node, so a Project born
+ * active is correctly treated as already-published by publishing.ts (its
+ * first-publication rule keys off `published_at IS NULL`).
  */
 export async function insertNode(
   input: InsertNodeInput,
   db: Queryable = { query },
 ): Promise<AdminNode> {
+  const state = INITIAL_STATE_SQL[input.initialState ?? "draft_hidden"];
+
   const rows = await db.query<NodeRow>(
     `INSERT INTO content_nodes
        (node_type, slug, title, code, organisation, summary, metadata,
-        publication_status, visibility)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, 'draft', 'hidden')
+        publication_status, visibility, published_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb,
+             $8::publication_status, $9::visibility_status,
+             CASE WHEN $8 = 'published' THEN now() ELSE NULL END)
      RETURNING id, node_type, slug, title, code, organisation, summary, banner_url,
                publication_status, visibility, metadata, published_at, created_at, updated_at`,
     [
@@ -156,6 +193,8 @@ export async function insertNode(
       input.organisation ?? null,
       input.summary ?? null,
       JSON.stringify(input.metadata ?? {}),
+      state.publication,
+      state.visibility,
     ],
   );
   return mapNode(rows[0]);
