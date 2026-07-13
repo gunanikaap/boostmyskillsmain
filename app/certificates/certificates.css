@@ -1,0 +1,123 @@
+/* Day 5 — certificate verification + learner certificate list.
+ *
+ * Scoped, additive styles only. Reuses the existing learner design language (green
+ * sustainability theme, rounded white cards, pill status badges) so the new pages sit
+ * inside the current SiteHeader/SiteFooter chrome without a redesign. It does NOT
+ * override any Day 1-4 class. No external/unapproved assets are used. */
+
+.certificate-panel {
+  max-width: 720px;
+  margin: 8px auto 32px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 16px;
+  padding: 28px 30px 30px;
+  background: #fff;
+}
+
+/* Verification outcome banner ------------------------------------------------ */
+.certificate-verdict {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 22px;
+  font-weight: 600;
+}
+.certificate-verdict[data-state="valid"] {
+  color: #166534;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+.certificate-verdict[data-state="revoked"],
+.certificate-verdict[data-state="not-found"] {
+  color: #9a3412;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+}
+.certificate-verdict-mark {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+/* Snapshot detail list ------------------------------------------------------- */
+.certificate-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+.certificate-awarded-to {
+  color: #475569;
+  margin: 0 0 20px;
+}
+.certificate-learner {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.certificate-facts {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 10px 18px;
+  margin: 0;
+  padding: 18px 0 0;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+.certificate-facts dt {
+  color: #64748b;
+  font-size: 0.85rem;
+}
+.certificate-facts dd {
+  margin: 0;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+.certificate-uuid {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+
+.certificate-note {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border, #e2e8f0);
+  color: #64748b;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 560px) {
+  .certificate-facts {
+    grid-template-columns: 1fr;
+    gap: 2px 0;
+  }
+  .certificate-facts dd {
+    margin-bottom: 12px;
+  }
+}
+
+/* Learner certificate list --------------------------------------------------- */
+.certificate-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  color: #64748b;
+  font-size: 0.88rem;
+}
+.certificate-card-meta a {
+  color: #166534;
+  font-weight: 600;
+}
+.learning-status[data-status="revoked"] {
+  color: #9a3412;
+  background: #fff7ed;
+}
+
+/* PDF status. Day 5 ships PDF Option C (no renderer — see day5_pdf_decision.md), so
+ * this is deliberately NOT a button, NOT a link and NOT a disabled control: it is inert
+ * text. There must be no download affordance while no PDF can actually be produced. */
+.certificate-pdf-status {
+  color: #94a3b8;
+  font-size: 0.82rem;
+}

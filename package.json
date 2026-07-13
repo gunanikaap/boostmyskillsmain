@@ -41,9 +41,10 @@
     "itest:mcq": "node --env-file=.env.local --import tsx tests/integration/mcq.itest.mts",
     "itest:binding": "node --env-file=.env.local --import tsx tests/integration/player-binding.itest.mts",
     "itest:seed-day4": "node --env-file=.env.local --import tsx tests/integration/seed-day4.itest.mts",
+    "itest:certificates": "node --env-file=.env.local --import tsx tests/integration/certificates.itest.mts",
     "olx:smoke": "node --import tsx scripts/olx-smoke.mts",
     "storage:smoke": "node --env-file=.env.local --import tsx tests/integration/storage-static.itest.mts",
-    "verify:all": "npm run test:all && npm run test:reading && npm run test:youtube && npm run test:olx-map && npm run test:olx-parser && npm run itest && npm run itest:player && npm run itest:mcq && npm run itest:binding && npm run itest:seed-day4 && npm run olx:smoke && npm run storage:smoke",
+    "verify:all": "npm run test:all && npm run test:reading && npm run test:youtube && npm run test:olx-map && npm run test:olx-parser && npm run itest && npm run itest:player && npm run itest:mcq && npm run itest:binding && npm run itest:seed-day4 && npm run itest:certificates && npm run olx:smoke && npm run storage:smoke",
     "check": "node --env-file=.env.local tests/visibility.check.mjs"
   },
   "dependencies": {

@@ -200,6 +200,11 @@ export async function createFixture(): Promise<Fixture> {
       );
     },
     async cleanup() {
+      // Day 5: a fixture learner who passes an MCQ now earns a certificate, and
+      // certificates reference users/content_nodes with ON DELETE RESTRICT. Remove
+      // them first or the users/nodes deletes below would be refused. (Same reason
+      // each MCQ test already clears its own assessment_attempts.)
+      await query(`DELETE FROM certificates WHERE user_id = ANY($1::uuid[])`, [userIds]);
       await query(`DELETE FROM progress_records WHERE user_id = ANY($1::uuid[])`, [userIds]);
       await query(`DELETE FROM enrollments WHERE user_id = ANY($1::uuid[])`, [userIds]);
       await query(

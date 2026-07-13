@@ -1,0 +1,211 @@
+// Day 5 — Micro Credential certificate ELIGIBILITY. The single, authoritative home
+// of the rule (documented in docs/ai-findings/day5_certificate_rule.md).
+//
+// INTEGRITY:
+//   * The evaluator takes ONLY (userId, credentialId). There is no parameter through
+//     which a client could supply a score, percentage, `passed`, `result`,
+//     `completion` or `eligible` value — such a field has nowhere to enter.
+//   * `userId` is always server-derived by the caller (auth adapter / server action).
+//   * Day 5 NEVER re-grades. The score is read from the `assessment_attempts` rows
+//     that Day 4's server-side grader (lib/player/grade.ts) already wrote from the
+//     server-held answer key.
+//   * Enrolment and visibility reuse the existing Day 3 services — they are not
+//     reimplemented here, so Day 5 can never disagree with the catalogue or player.
+
+import { query } from "@/lib/db/pool";
+import type { Queryable } from "@/lib/db/tx";
+import { isNodeEffectivelyVisible, getEligibleUnitIdsUnder } from "@/lib/content/visibility";
+import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
+import { readMcqContent, readUnitType } from "@/lib/player/unitContent";
+import { DEFAULT_PASS_MARK } from "@/lib/player/types";
+import type { EligibilityResult, PassMarkSource, UnitScore } from "./types";
+
+/** The rule version frozen onto every issued row's `rule_snapshot`. */
+export const CERTIFICATE_RULE_VERSION = "day5.v1";
+
+type Json = Record<string, unknown>;
+
+function asObject(v: unknown): Json | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : null;
+}
+
+/**
+ * A configured pass mark is honoured only when it is a finite number in 0..100.
+ * Mirrors exactly how `readMcqContent` validates a unit's pass_mark, so the codebase
+ * has ONE validation idiom rather than two.
+ */
+function readConfiguredPassMark(raw: unknown): number | null {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  return Math.round(n);
+}
+
+/**
+ * The credential's pass mark, resolved SERVER-SIDE from its own content metadata:
+ *   1. metadata.certificate.pass_mark
+ *   2. metadata.pass_mark
+ *   3. DEFAULT_PASS_MARK (50) — reused from lib/player/types.ts, not redefined.
+ */
+export function resolveCredentialPassMark(credentialMetadata: unknown): {
+  passMark: number;
+  passMarkSource: PassMarkSource;
+} {
+  const meta = asObject(credentialMetadata);
+
+  const fromCertificate = readConfiguredPassMark(asObject(meta?.certificate)?.pass_mark);
+  if (fromCertificate !== null) {
+    return { passMark: fromCertificate, passMarkSource: "credential_certificate_metadata" };
+  }
+
+  const fromCredential = readConfiguredPassMark(meta?.pass_mark);
+  if (fromCredential !== null) {
+    return { passMark: fromCredential, passMarkSource: "credential_metadata" };
+  }
+
+  return { passMark: DEFAULT_PASS_MARK, passMarkSource: "default" };
+}
+
+/** Mean of the best percentages, rounded to 2dp. Deterministic. */
+export function averagePercentage(unitScores: UnitScore[]): number {
+  if (unitScores.length === 0) return 0;
+  const mean = unitScores.reduce((sum, u) => sum + u.percentage, 0) / unitScores.length;
+  return Math.round(mean * 100) / 100;
+}
+
+interface CredentialRow {
+  id: string;
+  node_type: string;
+  metadata: unknown;
+}
+
+/**
+ * The credential's REQUIRED MCQ units: effectively-visible `contains`-descendant units
+ * whose metadata is unit_type='mcq' with at least one parsable question. Hidden/draft/
+ * ancestor-hidden units are excluded by the shared visibility authority, so they can
+ * never be "required".
+ */
+async function getRequiredMcqUnitIds(credentialId: string, db: Queryable): Promise<string[]> {
+  const visibleUnitIds = await getEligibleUnitIdsUnder(credentialId, db);
+  if (visibleUnitIds.length === 0) return [];
+
+  const rows = await db.query<{ id: string; metadata: unknown }>(
+    `SELECT id, metadata FROM content_nodes
+      WHERE id = ANY($1::uuid[]) AND node_type = 'unit'`,
+    [visibleUnitIds],
+  );
+
+  return rows
+    .filter((r) => readUnitType(r.metadata) === "mcq")
+    .filter((r) => (readMcqContent(r.metadata)?.questions.length ?? 0) > 0)
+    .map((r) => r.id)
+    .sort(); // stable order -> deterministic rule snapshot
+}
+
+/**
+ * The learner's BEST server-graded attempt per required unit.
+ * Best = highest `percentage`; ties broken by highest `attempt_number`. With Day 4's
+ * one-attempt default there is exactly one attempt, so this reduces to "the attempt";
+ * the rule stays deterministic if the attempt limit is ever raised.
+ */
+async function getBestAttemptsPerUnit(
+  userId: string,
+  unitIds: string[],
+  db: Queryable,
+): Promise<UnitScore[]> {
+  if (unitIds.length === 0) return [];
+
+  const rows = await db.query<{
+    node_id: string;
+    percentage: string | number | null;
+    attempt_number: number;
+  }>(
+    `SELECT DISTINCT ON (node_id) node_id, percentage, attempt_number
+       FROM assessment_attempts
+      WHERE user_id = $1
+        AND node_id = ANY($2::uuid[])
+        AND percentage IS NOT NULL
+      ORDER BY node_id, percentage DESC, attempt_number DESC`,
+    [userId, unitIds],
+  );
+
+  return rows
+    .map((r) => ({
+      unitId: r.node_id,
+      percentage: Number(r.percentage),
+      attemptNumber: r.attempt_number,
+    }))
+    .sort((a, b) => a.unitId.localeCompare(b.unitId)); // stable snapshot order
+}
+
+/**
+ * Evaluate the Day 5 rule for one (learner, Micro Credential).
+ *
+ * Conditions 1-7 of docs/ai-findings/day5_certificate_rule.md. Condition 8 ("no active
+ * certificate already exists") is enforced by the ISSUER + the DB partial unique index,
+ * not here — so this function stays a pure, re-runnable read.
+ *
+ * Fails CLOSED: a credential with no required MCQ unit, or any required unit lacking a
+ * graded attempt, is `no_assessment_data`.
+ */
+export async function evaluateCredentialCertificateEligibility(
+  userId: string,
+  credentialId: string,
+  db: Queryable = { query },
+): Promise<EligibilityResult> {
+  // The target must actually be a credential.
+  const credRows = await db.query<CredentialRow>(
+    `SELECT id, node_type, metadata FROM content_nodes WHERE id = $1 LIMIT 1`,
+    [credentialId],
+  );
+  const credential = credRows[0];
+  if (!credential || credential.node_type !== "credential") {
+    return { eligible: false, credentialId, reason: "not_a_credential" };
+  }
+
+  // Conditions 2 + 3: published AND every required ancestor learner-visible.
+  if (!(await isNodeEffectivelyVisible(credentialId, db))) {
+    return { eligible: false, credentialId, reason: "not_visible" };
+  }
+
+  // Condition 1: valid (active) enrolment.
+  if (!(await isUserEnrolledInCredential(userId, credentialId, db))) {
+    return { eligible: false, credentialId, reason: "not_enrolled" };
+  }
+
+  // Condition 4: authoritative assessment data must exist for EVERY required MCQ unit.
+  const requiredUnitIds = await getRequiredMcqUnitIds(credentialId, db);
+  if (requiredUnitIds.length === 0) {
+    return { eligible: false, credentialId, reason: "no_assessment_data" };
+  }
+
+  const unitScores = await getBestAttemptsPerUnit(userId, requiredUnitIds, db);
+  if (unitScores.length !== requiredUnitIds.length) {
+    return { eligible: false, credentialId, reason: "no_assessment_data" };
+  }
+
+  // Conditions 5 + 6: the ONE scoring decision — mean of the server-graded best
+  // percentages vs. the credential pass mark (default 50).
+  const { passMark, passMarkSource } = resolveCredentialPassMark(credential.metadata);
+  const credentialPercentage = averagePercentage(unitScores);
+
+  if (credentialPercentage < passMark) {
+    return {
+      eligible: false,
+      credentialId,
+      reason: "below_pass_mark",
+      credentialPercentage,
+      passMark,
+      passMarkSource,
+      unitScores,
+    };
+  }
+
+  return {
+    eligible: true,
+    credentialId,
+    credentialPercentage,
+    passMark,
+    passMarkSource,
+    unitScores,
+  };
+}

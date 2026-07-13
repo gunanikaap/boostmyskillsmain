@@ -20,6 +20,7 @@ import {
 } from "@/lib/content/visibility";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import { markUnitProgress } from "@/lib/progress/progress";
+import { issueCertificateIfEligible } from "@/lib/certificates/issue";
 import { resolveVisibleCredentialIdBySlug } from "./getUnitForLearner";
 import { gradeMcqAttemptOnServer } from "./grade";
 import { normaliseSubmittedAnswers, readMcqContent, readUnitType } from "./unitContent";
@@ -35,8 +36,22 @@ export type McqSubmitError =
   | "no_questions"
   | "attempt_limit_reached";
 
+/**
+ * Day 5: a small, OPTIONAL summary of the certificate outcome of this submission.
+ * Purely informational for the UI — the Day 4 response contract is otherwise unchanged,
+ * and nothing about grading or progress depends on it.
+ */
+export interface McqCertificateOutcome {
+  /** true only when THIS submission created the certificate. */
+  issued: boolean;
+  /** true when an active certificate exists (created now or already held). */
+  hasCertificate: boolean;
+  /** The public verification uuid — safe to show; it is the public anchor. */
+  verificationUuid: string | null;
+}
+
 export type McqSubmitResult =
-  | { ok: true; result: GradeResult }
+  | { ok: true; result: GradeResult; certificate?: McqCertificateOutcome }
   | { ok: false; code: McqSubmitError };
 
 /** A stored attempt as shown back to the learner (NO answer key). */
@@ -224,7 +239,38 @@ export async function submitMcqAttempt(
       );
     }
 
-    // 17: learner-safe result.
-    return { ok: true as const, result };
+    // 17 (Day 5): certificate issuance — the smallest authoritative server-side point.
+    // We are past enrolment/visibility/binding checks, the attempt has been graded ON
+    // THE SERVER and persisted, and progress has been updated. The issuer re-evaluates
+    // eligibility from those authoritative rows ALONE (it takes only userId +
+    // credentialId, so no client-supplied score/passed/eligibility value can reach it),
+    // and it runs on the SAME `tx` — so a certificate can never reference an assessment
+    // that rolled back, and vice versa.
+    //
+    // It performs no external I/O (no PDF, no storage, no network — Day 5 is PDF Option
+    // C), so it cannot corrupt or stall the authoritative Day 4 records. Ineligibility
+    // and an already-held certificate are returned as DATA, not thrown, so a failing or
+    // not-yet-passing learner simply gets no certificate and the Day 4 flow is unaffected.
+    //
+    // Idempotency/concurrency is guaranteed by the DB: a partial unique index on
+    // (user_id, node_id) WHERE status='issued' makes a duplicate active certificate
+    // impossible even under concurrent submissions (see lib/certificates/issue.ts).
+    const issue = await issueCertificateIfEligible(userId, credentialId, tx);
+    const certificate: McqCertificateOutcome = issue.issued
+      ? {
+          issued: true,
+          hasCertificate: true,
+          verificationUuid: issue.certificate.verificationUuid,
+        }
+      : issue.alreadyIssued
+        ? {
+            issued: false,
+            hasCertificate: true,
+            verificationUuid: issue.certificate.verificationUuid,
+          }
+        : { issued: false, hasCertificate: false, verificationUuid: null };
+
+    // 18: learner-safe result (never includes the answer key).
+    return { ok: true as const, result, certificate };
   });
 }
