@@ -1,18 +1,28 @@
 # Day 5 — Completion Note (Certificates & Public Verification)
 
-> **Status: the first Codex review returned `GO AFTER FIXES`** (archived verbatim in
-> `day5_codex_review.md`). Both required findings — **D5-CX-001 (P1)** and **D5-CX-002
-> (P2)** — have been fixed on a **separate remediation commit** ("Fix Day 5 certificate
-> eligibility scoping"), which is deliberately *not* an amend of the implementation
-> commit `afdbf5b`, so the review and the response to it stay auditable. **§14 records the
-> remediation and its exact results.**
+> ## FINAL STATUS: Codex re-review returned **GO**
 >
-> **Codex RE-REVIEW is PENDING.** Nothing has been pushed, and **no Day 5 tag has been
-> created** — a tag will only be made after re-review returns GO.
+> **Day 5 received a final Codex GO after remediation of D5-CX-001 and D5-CX-002. The
+> implementation, remediation, and review history are preserved in separate commits and
+> review artifacts.**
 >
-> **Day 5 is NOT fully complete: the PDF user story (US-L-16) is PARTIAL** (PDF Option C —
-> no renderer is available and no dependency permission exists). The certificate record,
-> automatic issuance, learner account page and public verification foundation ARE complete.
+> Review history — **both stages are recorded, neither is rewritten**:
+>
+> | Stage | Verdict | Artifact |
+> |---|---|---|
+> | First Codex review | **`GO AFTER FIXES`** | `day5_codex_review.md` |
+> | Codex re-review (final) | **`GO`** | **`day5_codex_rereview.md`** |
+>
+> **§14** records the remediation; **§15** records the final review and local finalisation.
+>
+> **PDF remains Option C — the PDF user story (US-L-16) is still explicitly PARTIAL** (no
+> renderer is available and no dependency permission exists), and **no fake PDF action
+> exists**. Codex accepted this, and the other residual limitations, as **non-blocking**.
+> The certificate record, automatic issuance, learner account page and public verification
+> foundation ARE complete.
+>
+> **Nothing has been pushed.** The local annotated reviewed tag is
+> **`day5-certificates-verification-reviewed`**.
 
 ---
 
@@ -516,4 +526,116 @@ Files changed by the remediation commit — **exactly four**:
 no unrelated service was touched.** No dependency was added. No tag was created and nothing
 was pushed.
 
-**Codex re-review is PENDING.**
+**Codex re-review was subsequently performed and returned `GO` — see §15.**
+
+---
+
+## 15. Final Codex re-review (`GO`) and local finalisation
+
+### The verdict
+
+Codex re-reviewed the remediation commit and returned **`GO`**, with **no new P0–P3
+findings**. The re-review is archived verbatim at
+**`docs/ai-findings/day5_codex_rereview.md`** (its closing line is
+`FINAL CODEX RE-REVIEW VERDICT: GO`).
+
+> **Day 5 received a final Codex GO after remediation of D5-CX-001 and D5-CX-002. The
+> implementation, remediation, and review history are preserved in separate commits and
+> review artifacts.**
+
+The earlier `GO AFTER FIXES` verdict is **preserved unchanged** in `day5_codex_review.md`.
+It was not rewritten to `GO`; both stages stand on the record.
+
+### Commit / ref chain
+
+| Item | Value |
+|---|---|
+| Authoritative base tag | `refs/tags/day4-player-mcq-olx-smoke-reviewed` |
+| Peeled base SHA | `8d22db265e28cd5d7a3381d78e6206ddd60593c5` |
+| Original Day 5 implementation commit | `afdbf5b34c9a3be12f974eb6980ceec33f5b33f9` |
+| Remediation commit | `13f655ec78ec54f551e09f6b3ded50301f4bda7a` |
+| Documentation finalisation commit | *this note + the GO re-review* (see below) |
+| **Final reviewed tag** | **`day5-certificates-verification-reviewed`** (annotated, local only) |
+
+The final reviewed tag is created from the **documentation finalisation commit containing
+this completion note and the Codex GO re-review**.
+
+**Why the `-reviewed` suffix:** `day5-certificates-verification` is already the **branch**
+name. Tagging that same string would produce an ambiguous branch/tag ref — exactly the
+Day 4 problem, where `day4-player-mcq-olx-smoke` exists as both a branch and a tag pointing
+at *different* commits, so a bare `git rev-parse` silently resolves to the tag. The
+distinct `-reviewed` suffix keeps the Day 5 tag unambiguous.
+
+### Findings resolved
+
+* **D5-CX-001 (P1) — RESOLVED.** Certificate eligibility now scopes assessment attempts by
+  **user, credential AND unit** together. `getBestAttemptsPerUnit()` takes the target
+  `credentialId` and the query carries an exact `credential_id = $2` predicate, so a NULL
+  or foreign `credential_id` never matches and there is **no unit-only fallback**; missing
+  correctly-scoped data fails closed. A shared-unit regression test (which **failed on the
+  pre-fix code**) guards it.
+* **D5-CX-002 (P2) — RESOLVED.** The trailing whitespace was removed and **both** diff
+  checks were rerun and pass. §11 records the truth: the original handoff wrongly claimed
+  `git diff --check` passed, Codex caught it, and the rerun now passes.
+
+### Validation — who ran what
+
+Codex ran these **independently during re-review** (results as reported in
+`day5_codex_rereview.md`):
+
+| Check | Result |
+|---|---|
+| `npm.cmd run itest:certificates` | **PASS** — `All 174 certificate checks PASSED.` |
+| `npm.cmd run typecheck` | **PASS** (exit 0) |
+| `npm.cmd run lint` | **PASS** (exit 0) |
+| `npm.cmd run verify:all` (first, sandboxed) | **FAILED** — local **`EPERM` creating `.local-storage\__test__`** (environmental, not a code defect) |
+| `npm.cmd run verify:all` (rerun, elevated) | **PASS** (exit 0) — incl. certificates **174**, player **20**, mcq **23**, storage/static smoke **17** |
+| `npm.cmd run build` | **PASS** (exit 0) — Next.js production build completed |
+| `git diff --check afdbf5b3..HEAD` | **PASS** (exit 0) |
+| `git diff --check 8d22db26..HEAD` | **PASS** (exit 0) |
+| `git status --short` | **clean** |
+
+The sandboxed `verify:all` **EPERM** first-run failure is recorded deliberately and **not
+concealed**: it is an environment/permission artifact of the storage smoke writing a
+temporary local-storage fixture under the `D:` repo path, and it cleared on an elevated
+rerun. No repository permissions were broadly altered.
+
+Claude ran only these **during this documentation finalisation pass** (this pass changes
+documentation only, so nothing else was rerun — and no other check is claimed as rerun):
+
+| Check | Result |
+|---|---|
+| `npm.cmd run typecheck` | **PASS** (exit 0) |
+| `npm.cmd run lint` | **PASS** (exit 0) |
+| `git diff --check` | **PASS** (exit 0) |
+
+`itest:certificates`, `verify:all` and `build` were **not** rerun in this pass; the results
+above are Codex's from the re-review of the identical code.
+
+### Finalisation guarantees
+
+* **No application code, test, migration, package file or lockfile was changed** in this
+  finalisation pass — it touches exactly two documentation files.
+* **No dependency was added**; `package-lock.json` is unchanged.
+* **Historical migrations are unchanged** (001/002/003); Day 5 added only `004`.
+* **No tag existed** at the time of the Codex re-review; the reviewed tag is created only
+  now, from the documentation commit.
+* **Nothing has been pushed.** No remote ref was changed, and no deployment occurred.
+
+### Residual limitations — accepted by Codex as non-blocking
+
+1. **PDF remains Option C. US-L-16 is explicitly PARTIAL.** No renderer is available and no
+   dependency permission exists. **No fake PDF action exists** — no download link, no
+   button, no `.pdf` href. The `pdf_file_id` + `template_snapshot` seams remain for a
+   future renderer.
+2. **Programme-level certificates remain out of scope** (Day 5 targets Micro Credentials).
+3. **No route-level Playwright/browser automation stack was introduced**, and none exists.
+   Route behaviour is covered by service/loader tests plus source assertions and a manual
+   HTTP smoke.
+4. **Development-mode RSC payload privacy was not independently verified during
+   re-review.** (Claude's earlier production-build scan found no leakage, and the same
+   dev-mode instrumentation affects the pre-existing Day 1 catalogue page.)
+5. Revocation has no admin UI; reading/video units do not contribute to the certificate
+   score.
+
+Codex recorded these as **non-blocking for the GO verdict**.
