@@ -3,10 +3,19 @@ import { requireAdmin } from "@/lib/auth/requireAdmin";
 
 export const dynamic = "force-dynamic";
 
-// Placeholders/links for future days. These are NOT built on Day 2.
-const SECTIONS = [
-  { title: "Content", desc: "Projects, credentials & sections authoring (Day 3+)." },
-  { title: "Programmes", desc: "Micro-programmes and credential membership (Day 3+)." },
+// Day 6 built Content (Projects + Micro Credentials) and Programmes; the rest are
+// still placeholders for later days.
+const SECTIONS: Array<{ title: string; desc: string; href?: string }> = [
+  {
+    title: "Content",
+    desc: "Projects and Micro Credentials — create, edit, publish, hide.",
+    href: "/admin/content",
+  },
+  {
+    title: "Programmes",
+    desc: "Micro Programmes and their credential membership.",
+    href: "/admin/programmes",
+  },
   { title: "OLX Import", desc: "Open edX OLX import jobs (Day 8+)." },
   { title: "Reports", desc: "Enrolment and progress analytics (later)." },
   { title: "Settings", desc: "Platform configuration (later)." },
@@ -33,7 +42,13 @@ export default async function AdminDashboardPage() {
           <article key={s.title} className="admin-card">
             <h2>{s.title}</h2>
             <p>{s.desc}</p>
-            <span className="admin-soon">Coming soon</span>
+            {s.href ? (
+              <Link className="admin-btn admin-btn-primary" href={s.href}>
+                Open
+              </Link>
+            ) : (
+              <span className="admin-soon">Coming soon</span>
+            )}
           </article>
         ))}
       </section>

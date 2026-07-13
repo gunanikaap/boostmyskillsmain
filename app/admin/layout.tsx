@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/requireAdmin";
 import "./admin.css";
 
@@ -16,5 +17,15 @@ export default async function AdminLayout({
   // Server-side gate for the whole admin area. Anonymous/learner users are
   // redirected to /forbidden before any admin markup is produced.
   await requireAdmin();
-  return <div className="admin-shell">{children}</div>;
+  return (
+    <div className="admin-shell">
+      <nav className="admin-nav">
+        <Link href="/admin">Dashboard</Link>
+        <Link href="/admin/projects">Projects</Link>
+        <Link href="/admin/credentials">Micro Credentials</Link>
+        <Link href="/admin/programmes">Micro Programmes</Link>
+      </nav>
+      {children}
+    </div>
+  );
 }

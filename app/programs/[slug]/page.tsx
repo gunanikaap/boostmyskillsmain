@@ -60,6 +60,16 @@ export default async function ProgrammeDetailPage({
           ) : null}
         </div>
 
+        {/* Banner (US-A-03 / US-L-07). The credential detail page already did this;
+            the programme page was the one place it was missing. Falls back to the
+            theme's empty-image tint when no banner has been uploaded. */}
+        {programme.banner_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="course_img" src={programme.banner_url} alt={programme.title} />
+        ) : (
+          <div className="course_img" style={{ background: "var(--tint)" }} />
+        )}
+
         {programme.summary ? <p className="course_paragraph">{programme.summary}</p> : null}
 
         <div className="course_main_cta">

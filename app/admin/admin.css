@@ -81,3 +81,303 @@
 .admin-foot a:hover {
   text-decoration: underline;
 }
+
+/* --- Day 6: admin content CRUD (nav, tables, forms, publish state) --------- */
+
+.admin-nav {
+  max-width: 960px;
+  margin: 0 auto 1.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid #1e293b;
+}
+.admin-nav a {
+  color: #cbd5e1;
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+.admin-nav a:hover {
+  color: #38bdf8;
+}
+
+.admin-crumb {
+  font-size: 0.8rem;
+  color: #64748b;
+  margin-bottom: 0.9rem;
+}
+.admin-crumb a {
+  color: #94a3b8;
+  text-decoration: none;
+}
+.admin-crumb a:hover {
+  color: #38bdf8;
+}
+
+/* Buttons — also applied to <Link> for a consistent control row. */
+.admin-btn {
+  display: inline-block;
+  background: #334155;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: 0.45rem 0.95rem;
+  font-size: 0.88rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+.admin-btn:hover {
+  background: #3f4d63;
+}
+.admin-btn-primary {
+  background: #0369a1;
+  border-color: #0284c7;
+  color: #f0f9ff;
+}
+.admin-btn-primary:hover {
+  background: #0284c7;
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 1.25rem 0;
+}
+.admin-actions form {
+  margin: 0;
+}
+
+/* Status: the two independent columns collapsed into one learner-facing label. */
+.admin-status {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.05rem 0.6rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.admin-status-draft {
+  background: #422006;
+  color: #fed7aa;
+}
+.admin-status-published {
+  background: #14532d;
+  color: #bbf7d0;
+}
+.admin-status-hidden {
+  background: #4c0519;
+  color: #fecdd3;
+}
+.admin-status-archived {
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.admin-table th,
+.admin-table td {
+  text-align: left;
+  padding: 0.65rem 0.7rem;
+  border-bottom: 1px solid #1e293b;
+  vertical-align: middle;
+}
+.admin-table th {
+  color: #94a3b8;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.admin-table a {
+  color: #38bdf8;
+  text-decoration: none;
+}
+.admin-table a:hover {
+  text-decoration: underline;
+}
+.admin-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  color: #94a3b8;
+}
+
+.admin-form {
+  display: grid;
+  gap: 1rem;
+  max-width: 640px;
+  margin-top: 1.5rem;
+}
+.admin-form label {
+  display: grid;
+  gap: 0.3rem;
+}
+.admin-form label > span {
+  font-size: 0.82rem;
+  color: #cbd5e1;
+}
+.admin-form input[type="text"],
+.admin-form input:not([type]),
+.admin-form input[type="file"],
+.admin-form select,
+.admin-form textarea {
+  background: #0b1220;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  color: #e2e8f0;
+  padding: 0.5rem 0.65rem;
+  font: inherit;
+  font-size: 0.9rem;
+  width: 100%;
+}
+.admin-form textarea {
+  resize: vertical;
+}
+.admin-form input:focus,
+.admin-form select:focus,
+.admin-form textarea:focus {
+  outline: 2px solid #0284c7;
+  outline-offset: 1px;
+}
+
+.admin-fieldset {
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+}
+.admin-fieldset legend {
+  padding: 0 0.4rem;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+}
+.admin-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+.admin-check {
+  display: flex !important;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.9rem;
+}
+.admin-check input {
+  width: auto !important;
+}
+
+.admin-hint {
+  font-size: 0.78rem;
+  color: #64748b;
+  margin: 0.35rem 0 0;
+}
+.admin-empty {
+  color: #94a3b8;
+  font-size: 0.9rem;
+  background: #1e293b;
+  border: 1px dashed #334155;
+  border-radius: 10px;
+  padding: 1rem;
+}
+.admin-empty a {
+  color: #38bdf8;
+}
+
+.admin-filters {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+.admin-filter {
+  font-size: 0.8rem;
+  color: #94a3b8;
+  text-decoration: none;
+  border: 1px solid #334155;
+  border-radius: 999px;
+  padding: 0.15rem 0.7rem;
+}
+.admin-filter-on {
+  background: #0369a1;
+  border-color: #0284c7;
+  color: #f0f9ff;
+}
+
+.admin-alert {
+  border-radius: 10px;
+  padding: 0.8rem 1rem;
+  font-size: 0.88rem;
+  margin: 1rem 0;
+}
+.admin-alert p {
+  margin: 0;
+}
+.admin-alert ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+}
+.admin-alert-ok {
+  background: #14532d;
+  color: #bbf7d0;
+  border: 1px solid #166534;
+}
+.admin-alert-err {
+  background: #4c0519;
+  color: #fecdd3;
+  border: 1px solid #9f1239;
+}
+.admin-alert-warn {
+  background: #422006;
+  color: #fed7aa;
+  border: 1px solid #9a3412;
+}
+
+.admin-panel {
+  margin-top: 2rem;
+  border-top: 1px solid #1e293b;
+  padding-top: 1.25rem;
+}
+.admin-panel h2 {
+  font-size: 1.05rem;
+  margin: 0 0 0.8rem;
+}
+.admin-banner-preview {
+  margin-bottom: 0.9rem;
+}
+.admin-banner-img {
+  display: block;
+  max-width: 420px;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid #334155;
+}
+.admin-banner-empty {
+  max-width: 420px;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.85rem;
+  background: #1e293b;
+  border: 1px dashed #475569;
+  border-radius: 10px;
+}
+.admin-banner-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+.admin-banner-form input[type="file"] {
+  background: #0b1220;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  color: #cbd5e1;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.85rem;
+}
