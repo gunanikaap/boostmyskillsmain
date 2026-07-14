@@ -24,6 +24,10 @@ import { requireAdminActor } from "./guard";
 import { recordAuditEvent, type AuditAction, type AuditEntityType } from "./audit";
 import { getLinkedChildIds, getNodeById } from "./nodes";
 import { checkPublishReadiness } from "./validators";
+import {
+  checkCertificationRuleReadiness,
+  collectStructureReadiness,
+} from "@/lib/admin/builder/publishReadiness";
 import type { AdminNode, AdminNodeType, AdminResult, PublishReadiness } from "./types";
 
 /** Publish-readiness for a node as it currently stands in the database. */
@@ -42,13 +46,25 @@ export async function getPublishReadiness(
   return { ok: true, value: await readinessFor(node, db) };
 }
 
+/**
+ * Readiness for a node as it currently stands in the database.
+ *
+ * DAY 7: for a CREDENTIAL this now also walks the authored structure. A credential with
+ * no sections, an empty section, an empty subsection, a malformed unit payload or a
+ * broken certification rule is NOT publishable. Because `publishNode()` gates on this
+ * function, the existing Publish button picks the new rules up with no second publish
+ * path and no change to its own logic — and the failure is atomic, since the readiness
+ * check runs before the transaction that performs the UPDATE ever opens.
+ *
+ * Projects and programmes are unchanged: they have no authored structure of their own.
+ */
 async function readinessFor(node: AdminNode, db: Queryable): Promise<PublishReadiness> {
   const linkedCredentialCount =
     node.node_type === "programme"
       ? (await getLinkedChildIds(node.id, "includes", db)).length
       : undefined;
 
-  return checkPublishReadiness({
+  const catalogue = checkPublishReadiness({
     node_type: node.node_type,
     title: node.title,
     slug: node.slug,
@@ -57,6 +73,20 @@ async function readinessFor(node: AdminNode, db: Queryable): Promise<PublishRead
     summary: node.summary,
     linkedCredentialCount,
   });
+
+  if (node.node_type !== "credential") return catalogue;
+
+  const structureErrors = [
+    ...(await collectStructureReadiness(node.id, db)),
+    ...checkCertificationRuleReadiness(node.id, node.metadata),
+  ];
+  if (structureErrors.length === 0) return catalogue;
+
+  const errors = { ...catalogue.errors };
+  structureErrors.forEach((e, i) => {
+    errors[`structure_${i}`] = e.message;
+  });
+  return { ok: false, errors };
 }
 
 function auditAction(nodeType: AdminNodeType, verb: "published" | "hidden" | "unhidden"): AuditAction {

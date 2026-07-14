@@ -381,3 +381,177 @@
   padding: 0.4rem 0.6rem;
   font-size: 0.85rem;
 }
+
+/* ---------------------------------------------------------------------------
+   Day 7 — native builder
+   Plain, functional, keyboard-accessible. No drag-and-drop, no client JS.
+   --------------------------------------------------------------------------- */
+
+.admin-btn-small {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+}
+.admin-btn-danger {
+  background: #7f1d1d;
+  border-color: #991b1b;
+  color: #fecaca;
+}
+.admin-btn-danger:hover {
+  background: #991b1b;
+}
+.admin-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.admin-meta,
+.admin-actions-inline {
+  color: #94a3b8;
+  font-size: 0.9rem;
+}
+
+/* Visible to screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.builder-tree,
+.builder-subsections,
+.builder-units {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.builder-subsections {
+  margin-left: 1.25rem;
+  border-left: 2px solid #1e293b;
+  padding-left: 1rem;
+}
+.builder-units {
+  margin-left: 1.25rem;
+  border-left: 2px dotted #1e293b;
+  padding-left: 1rem;
+}
+
+.builder-section,
+.builder-subsection,
+.builder-unit {
+  margin: 0.6rem 0;
+}
+.builder-section {
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+  padding: 0.75rem;
+  background: #0f172a;
+}
+
+.builder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.builder-kind {
+  color: #64748b;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.builder-unit-type {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+}
+.builder-unit-reading { border-color: #1d4ed8; color: #93c5fd; }
+.builder-unit-video   { border-color: #7c3aed; color: #c4b5fd; }
+.builder-unit-mcq     { border-color: #b45309; color: #fcd34d; }
+.builder-unit-unknown { border-color: #7f1d1d; color: #fca5a5; }
+
+.builder-invalid {
+  color: #fca5a5;
+  font-size: 0.8rem;
+}
+.builder-locked {
+  color: #94a3b8;
+  font-size: 0.75rem;
+  border: 1px dashed #334155;
+  border-radius: 999px;
+  padding: 0.1rem 0.45rem;
+}
+
+.builder-move,
+.builder-remove {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+.builder-remove {
+  margin-left: 0.25rem;
+}
+
+.builder-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+.builder-inline-form input[type="text"] {
+  flex: 1 1 16rem;
+}
+
+.builder-edit summary,
+.builder-add-unit summary {
+  cursor: pointer;
+  color: #93c5fd;
+  font-size: 0.85rem;
+  margin: 0.35rem 0;
+}
+.builder-add-unit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0.5rem 0 0.25rem;
+}
+
+.builder-unit-form {
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+  padding: 0.75rem;
+  margin: 0.5rem 0;
+  background: #0b1220;
+}
+
+.builder-mcq-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.builder-mcq-question {
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  margin: 0.6rem 0;
+}
+.builder-mcq-question legend {
+  color: #94a3b8;
+  font-size: 0.8rem;
+  padding: 0 0.35rem;
+}
+.builder-mcq-option {
+  display: block;
+}

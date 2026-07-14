@@ -10,6 +10,7 @@
 
 import { query } from "@/lib/db/pool";
 import type { Queryable } from "@/lib/db/tx";
+import type { NodeType } from "@/lib/db/content";
 import { slugify } from "./validators";
 import type {
   AdminNode,
@@ -101,7 +102,11 @@ export async function getNodeById(
  * `isUniqueViolation` and surface `slug_taken`.
  */
 export async function generateUniqueSlug(
-  nodeType: AdminNodeType,
+  // Day 7 compatibility: widened from AdminNodeType to NodeType so the native builder
+  // can slug sections/subsections/units too. Purely a widening — the body only uses
+  // the value as a `node_type` lookup key and a fallback slug base, so Day 6 callers
+  // are unaffected.
+  nodeType: NodeType,
   desired: string,
   opts: { excludeId?: string } = {},
   db: Queryable = { query },

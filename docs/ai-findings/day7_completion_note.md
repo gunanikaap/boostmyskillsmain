@@ -1,0 +1,242 @@
+# Day 7 — Completion Note (Native Builder, Publish Readiness, Certification Rule, Maintenance Mode)
+
+## 1. Starting point and safety gate
+
+| Item | Value |
+|---|---|
+| Branch at session start | `sample-content-sustainability-v1` |
+| HEAD at session start | `1c7ff99` — "Add sustainability sample course materials" |
+| Working tree at session start | **dirty** — 17 untracked admin data-entry sheets under `admin-import/` |
+| Safety-gate result | **STOPPED** at Phase 0 (untracked work + baseline ambiguity); resumed only after explicit user decision |
+| Untracked work handling | User chose to commit the sheets → commit `af5dbf0` (secret-scanned first, none found) |
+| Day 7 branch | `day7-native-builder-maintenance`, created from `af5dbf0` with a plain `git switch -c` |
+| Final Day 6 verdict used as baseline | **GO** (`docs/ai-findings/day6_codex_rereview.md` §2); no unresolved must-fix items |
+
+Nothing was reset, cleaned, stashed, restored, force-pushed, or overwritten at any point. Full detail in
+`day7_start_review.md`.
+
+**Baseline established before any Day 7 edit** (all run against the verified local dev DB `boostmyskills_local`
+on port 5433): `typecheck` ✅, `lint` ✅, `migrate` (001–004 already applied) ✅, `verify:all` ✅ (every Day 1–6
+suite), `build` ✅.
+
+## 2. What was built
+
+### Native builder (Section → Subsection → Unit)
+A single-page builder at `/admin/credentials/[id]/builder` with plain forms + server actions, no client JS and
+no drag-and-drop library. Create/rename/reorder/archive/delete for Sections, Subsections and Units;
+per-type unit editors for Video, Reading and MCQ; Up/Down reorder; a live publish-readiness report; and the
+certification-rule editor. Linked from the Micro Credential page and the admin dashboard.
+
+### Typed unit payloads
+Written to `content_nodes.metadata` in the **exact snake_case shape the Day 4 player already parses** — no
+second content schema. One translation point (`lib/admin/builder/validators.ts`):
+- **Video** — only a recognised YouTube URL/ID is accepted and **normalised to the bare 11-char id** via the
+  existing `extractYouTubeId`; iframes, `javascript:`/`data:` URLs and non-YouTube hosts are rejected. No embed
+  markup is ever stored.
+- **Reading** — authored HTML is **validated then stored raw** (scripts, iframes/embeds, event handlers and
+  unsafe URL protocols are rejected on write); the player's render-time `sanitizeReadingHtml` remains the trust
+  boundary. Stored with **no asset references**, so an admin can never point a learner at a private storage
+  path. (Rationale for reject-on-write vs sanitise-on-write is documented in the validator header:
+  `sanitizeReadingHtml` is not idempotent over attribute values, so a write-time pass would double-escape URLs.)
+- **MCQ** — reuses the server-held shape the Day 4 grader consumes. **Exactly one correct option per question,
+  matching a real option id**, is enforced, because the grader is single-select — a 0- or 2-answer question
+  would be graded wrong for every learner forever. The answer key stays server-side; `toLearnerSafeMcq` (Day 4,
+  untouched) is still the only MCQ shape that reaches a learner.
+
+### Reorder
+`content_links.position` (the column the player orders by). Sibling-scoped Up/Down swaps and explicit full
+reorders; positions normalised to a gapless 1..N inside a transaction under a `FOR UPDATE` row lock, so
+concurrent reorders serialise. Duplicate, foreign (cross-parent) and omitted ids are rejected; a move at either
+boundary is a successful no-op. Never touches `progress_records`, `assessment_attempts`, `enrollments` or
+`certificates`.
+
+### Structure-aware publish readiness
+`getPublishReadinessReport` / `assertCredentialPublishReady`, and — critically — the checks are **wired into the
+existing `publishNode()` via `readinessFor()`**, so the Day 6 Publish button now enforces them with no parallel
+publish system. A credential is publishable only when the Day 6 catalogue metadata passes **and** it has ≥1
+Section, every active Section has ≥1 active Subsection, every active Subsection has ≥1 active Unit, every active
+Unit's stored payload re-validates, and the certification rule (if present) is valid. Publishing an incomplete
+credential fails atomically (the readiness check runs before the UPDATE transaction opens).
+
+### Certification-rule configuration
+`get/updateCredentialCertificationRule` write `content_nodes.metadata.certificate.pass_mark` — **the exact field
+`resolveCredentialPassMark` (Day 5) already reads**. No second eligibility engine, no adapter. Threshold
+validated 0–100. Changing the rule affects future evaluations only; issued certificates keep their immutable
+`rule_snapshot`; nothing revokes a certificate; issuance idempotency (the partial unique index) is untouched.
+The UI surfaces the issued-certificate count and the "future only" caveat.
+
+### Maintenance mode
+Stored in the existing `settings` table under the already-seeded `maintenance_mode` key (no migration, no new
+env var). Admin-only, audited, transactional toggle at `/admin/settings`; a learner-facing `/maintenance` page
+with the required copy. Enforcement is per-segment server layouts (`/courses`, `/programs`, `/learn`,
+`/account`, `/certificates`) plus explicit guards in the learner mutating actions — **not** middleware, because
+`pg` is Node-only and Next middleware is Edge by default (full rationale in `day7_start_review.md` §9). Admin
+bypass is decided by the DB role. Fail-safe: any non-`true` stored value leaves the site open.
+
+### Analytics/CSV
+**Cut** (optional, explicitly cuttable). See `day7_cut_items.md`.
+
+## 3. Files
+
+### Added
+```
+lib/admin/builder/types.ts               structure/unit/rule types, tree + readiness shapes
+lib/admin/builder/validators.ts          kind/pair/payload/rule validation + MCQ form parsing (PURE)
+lib/admin/builder/structure.ts           tree read + section/subsection/unit CRUD + deletion safety
+lib/admin/builder/reorder.ts             sibling-scoped Up/Down + explicit reorder (atomic, locked)
+lib/admin/builder/publishReadiness.ts    structure-aware readiness report + assertions
+lib/admin/builder/certificationRule.ts   get/update metadata.certificate.pass_mark
+lib/admin/builder/builderActions.ts      framework-free perform* action logic (deps-injected)
+lib/settings/settings.ts                 first read/write helper for the settings table
+lib/settings/maintenanceState.ts         PURE parse/validate (no imports; node-runner loadable)
+lib/settings/maintenance.ts              DB read/write + audited toggle
+lib/settings/maintenanceGuard.ts         the redirect gate + admin bypass + mutation guard
+lib/settings/maintenanceActions.ts       framework-free maintenance action logic
+app/admin/credentials/[id]/builder/page.tsx      the builder
+app/admin/credentials/[id]/builder/actions.ts    "use server" wrappers
+app/admin/settings/{page,actions}.tsx            maintenance toggle screen
+app/maintenance/page.tsx                          learner-facing maintenance page
+app/{courses,programs,learn,account,certificates}/layout.tsx   maintenance gates
+components/admin/builder/BuilderForms.tsx        plain builder forms (Up/Down, unit editors)
+tests/builder.check.mts                  107 pure validator checks
+tests/maintenance.check.mts              24 pure maintenance-state checks
+tests/integration/builder.itest.mts      99 DB checks incl. builder→player order + action layer
+tests/integration/maintenance.itest.mts  30 DB checks (snapshots + restores the shared settings row)
+docs/ai-findings/day7_start_review.md
+docs/ai-findings/day7_completion_note.md
+docs/ai-findings/day7_cut_items.md
+```
+
+### Changed (all compatibility, all documented)
+```
+lib/admin/content/audit.ts        widened AuditEntityType (+section/subsection/unit/setting) and
+                                  AuditAction (Day 7 actions); entityId now nullable for `setting` events
+lib/admin/content/nodes.ts        generateUniqueSlug param widened AdminNodeType -> NodeType (pure widening)
+lib/admin/content/publishing.ts   readinessFor() now walks structure for a credential (the wiring point)
+components/admin/AdminUi.tsx       new ?ok= / detail message keys for Day 7 flows
+app/admin/layout.tsx              added Settings nav link
+app/admin/page.tsx                activated Builder + Settings dashboard cards
+app/admin/credentials/[id]/page.tsx   added "Open Builder" link
+app/courses/[slug]/actions.ts     enrol actions refuse during maintenance (non-admin)
+app/learn/[credentialSlug]/actions.ts   mark-complete + submit-MCQ refuse during maintenance (non-admin)
+tests/integration/admin-content.itest.mts   updated for the intended stricter publish gate (see §5)
+package.json                      registered 4 new test scripts; joined test:all / verify:all
+```
+
+### Migration decision
+**No Day 7 migration.** The schema already supports every mandatory feature (node types, `content_links.position`,
+`metadata` jsonb, `settings`, `audit_events`). A `UNIQUE (parent_id, relation, position)` index was considered
+and rejected — it would make the intermediate state of a reorder swap illegal for no correctness gain; ordering
+is normalised deterministically in-transaction instead. Historical migrations 001–004 and all seeds are
+untouched.
+
+## 4. Verification — commands actually run, and their results
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | ✅ exit 0 |
+| `npm run lint` | ✅ exit 0 |
+| `npm run build` | ✅ exit 0 (every gated route rendered `ƒ` dynamic — no stale caching) |
+| `npm run verify:all` | ✅ exit 0 — the full chain (see counts below) |
+
+Suite counts from the final green `verify:all`:
+visibility, admin-guard, redirects, hierarchy, enrolment, progress, storage all PASSED;
+admin-content pure **79**; **builder pure 107**; **maintenance pure 24**; reading, youtube, olx-map, olx-parser
+PASSED; sample-content **40**; itest enrol **35** / progress **21** / storage **33** / action **17** / profile
+**10** / migrate **16**; player **20**; mcq **23**; binding **16**; seed-day4 **15**; certificates **174**;
+admin-content itest **217**; OLX smoke PASSED; storage/static smoke **17**; **builder itest 99**;
+**maintenance itest 30**. All PASSED, exit 0.
+
+### Runtime demo actually exercised (dev server, real HTTP, local-auth cookies)
+- `/`, `/courses`, `/programs`, `/tos` load (200) as anonymous — **Day 1–6 regression intact**.
+- `/admin`: anonymous → 307 `/forbidden`, learner → 307 `/forbidden`, admin → 200. `/admin/settings` → 200.
+- Builder opened on a real seeded credential (Behaviour Change and Green Communication): 200, rendered the real
+  Section/Subsection/Unit tree, "This Micro Credential is complete and can be published", cert-rule editor, and
+  Up/Down controls. Builder as learner/anonymous → 307 `/forbidden`.
+- **Maintenance ON** (via the real service): anonymous & learner → 307 `/maintenance` on
+  `/courses`, `/programs`, `/courses/[slug]`, `/account/certificates`; `/` stays 200; `/local-auth` stays 200;
+  admin bypasses (all 200). Static asset `/_next/static/css/...` → 200. `/maintenance` shows the exact required
+  copy ("BoostMySkills is temporarily undergoing maintenance." / "Please check back soon.").
+- **Maintenance OFF**: learner routes recover to 200.
+- **Builder order == player order**: verified end-to-end — all 6 units of the credential appear in the learner
+  player in the exact order the builder lists them.
+
+### Not separately exercised
+- No Playwright/browser automation was added (the brief says not to install it for Day 7). UI behaviour was
+  verified via HTTP status/redirect probes and by asserting rendered markup, plus the integration tests that
+  drive the real services and the real action layer. Claims about the *server-rendered* builder are backed by
+  the returned HTML; no claim is made about client-side interactivity beyond native `<details>`/forms, which
+  require no JS.
+
+## 5. Compatibility changes to Day 6 tests (why, and that they are faithful)
+
+Day 7 makes credential publish **structure-aware**, which is a deliberate, brief-mandated behaviour change
+(Phase 8). Three assertions in `tests/integration/admin-content.itest.mts` encoded the old contract — that a
+bare credential with no structure could be published — and were updated to author a minimal valid
+Section → Subsection → Unit through the Day 7 builder services before exercising the **unchanged** Day 6
+publish/hide/unhide semantics. The Day 6 contract itself (publish sets published+visible, stamps `published_at`,
+makes the credential learner-visible without publishing its Project; hide touches visibility only) is asserted
+exactly as before. The audit-entity assertion was widened to accept the new `section`/`subsection`/`unit`
+entity types. No Day 6 behaviour was weakened; only the test's precondition was made valid under the new gate.
+
+## 6. Security and privacy checks
+
+- **Admin authorization** — every builder/settings/rule service calls `requireAdminActor()` (DB role, never a
+  client claim) first; every action calls `requireAdmin()` first; the builder page and settings page are
+  gated; verified at runtime (learner/anonymous → `/forbidden`). Parent node types are read from the DB, never
+  the form, so illegal-edge smuggling is impossible.
+- **MCQ answer key** — never in the learner payload (`toLearnerSafeMcq` unchanged); grading stays server-side
+  and single-select; the builder page loads the full payload only behind `requireAdmin()`. Integration test
+  asserts no `correct` token in the learner serialization and that client-supplied score/passed/percentage are
+  ignored.
+- **Reading sanitisation** — dangerous constructs rejected on write; render-time sanitiser unchanged and still
+  the trust boundary; no private storage URLs stored.
+- **Hierarchy protection** — `validateParentChildPair` delegates to the single Day 3 authority; every illegal
+  pair the brief lists is rejected at the service layer (asserted in both pure and integration tests).
+- **Deletion safety** — `deleteStructureNode` refuses when the node or any descendant has progress/attempts
+  (`conflict` → "archive instead"); delete is a soft delete; archive/reorder never touch learner tables.
+  Asserted: a used unit cannot be deleted, its attempt survives, archiving preserves it.
+- **Maintenance bypass/recovery** — admin always reaches `/admin` and `/admin/settings`; `/local-auth` stays
+  open; fail-safe parsing (a corrupt/junk/string-"true" row leaves the site OPEN); gates are `force-dynamic`
+  (no stale cache).
+- **Public certificate privacy** — the certificates layout only *withholds* the page during maintenance; it
+  never widens access and does not touch the public view's field whitelist (documented decision in the layout
+  and `day7_start_review.md` §9).
+- **Days 1–6 regression** — full `verify:all` green.
+
+### Adversarial security review
+An independent adversarial review swept the whole Day 7 changeset against a threat list (authz/IDOR, SQLi,
+answer-key leakage, XSS incl. mutation/entity/split-tag bypasses, unsafe YouTube, destructive deletion, reorder
+boundary crossing, publish bypass, maintenance lockout/fail-safe/privacy, transaction integrity, error leakage).
+**Verdict: no exploitable defects.** Two Low/informational observations were noted:
+
+1. `deleteStructureNode` had a check-then-act window — `canDeleteStructureNode` ran outside the delete
+   transaction. Harm was already negligible (learner rows survive via `ON DELETE RESTRICT`), but it was
+   **fixed**: the learner-history check is now re-run **inside** the delete transaction against the exact ids
+   about to be soft-deleted, so a learner write landing mid-delete rolls the whole thing back. Re-verified:
+   typecheck, builder integration (99), and full `verify:all` all green after the change.
+2. Next layouts are not re-executed on client-side soft navigation, so a learner already inside `/courses` when
+   maintenance flips on could soft-navigate to another `/courses` page without re-hitting the gate. This only
+   affects a read-only page view (never widens access), and every mutation is independently gated by
+   `shouldBlockMutation`. Consistent with the documented page-gate + action-gate design; **no change needed**.
+
+## 7. Confirmations
+
+- **Maintenance mode is left DISABLED.** Verified directly in the DB after all tests and the runtime demo:
+  `settings.maintenance_mode = {"enabled": false, ...}`. Both integration tests snapshot and restore the shared
+  row and assert-off in `finally`.
+- **Test data cleans up.** All builder/maintenance fixtures use random UUIDs and delete themselves in
+  `finally`; a DB sweep for leftover `IT %`/`Action %`/`Structure %`/`State %`/`Bad %` nodes returned 0.
+  (Two `maintenance_mode_*` audit rows from the manual runtime demo remain — they are honest, append-only audit
+  records of real admin actions against the permanent seeded admin, not test pollution, and were deliberately
+  not deleted.)
+- **Final worktree** contains only the Day 7 changeset listed in §3 — no generated junk, no lockfile change, no
+  historical migration/seed edits.
+
+## 8. Unresolved limitations
+
+- Analytics/CSV deferred by design (`day7_cut_items.md`).
+- No browser-automation (Playwright) coverage — verified via HTTP probes, rendered-markup assertions and
+  service/action integration tests instead.
+- The reading editor is a raw-HTML textarea (no WYSIWYG) — the brief forbids adding a rich-text editor unless
+  already installed; none is.
