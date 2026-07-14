@@ -18,6 +18,8 @@
     "seed:day3": "node --env-file=.env.local scripts/seed-day3.mjs",
     "seed:day4": "node --env-file=.env.local scripts/seed-day4.mjs",
     "seed:all": "npm run seed && npm run seed:redirects && npm run seed:day3 && npm run seed:day4",
+    "seed:sample-content": "node --env-file=.env.local --import tsx scripts/seed-sample-content.mts",
+    "verify:sample-content": "node --env-file=.env.local --import tsx scripts/verify-sample-content.mts",
     "test": "node --env-file=.env.local tests/visibility.check.mjs",
     "test:auth": "node --env-file=.env.local tests/admin-guard.check.mjs",
     "test:redirects": "node --env-file=.env.local tests/redirects.check.mjs",
@@ -44,9 +46,11 @@
     "itest:seed-day4": "node --env-file=.env.local --import tsx tests/integration/seed-day4.itest.mts",
     "itest:certificates": "node --env-file=.env.local --import tsx tests/integration/certificates.itest.mts",
     "itest:admin-content": "node --env-file=.env.local --import tsx tests/integration/admin-content.itest.mts",
+    "test:sample-content": "node --import tsx tests/sample-content.check.mts",
+    "itest:sample-content": "node --env-file=.env.local --import tsx tests/integration/sample-content.itest.mts",
     "olx:smoke": "node --import tsx scripts/olx-smoke.mts",
     "storage:smoke": "node --env-file=.env.local --import tsx tests/integration/storage-static.itest.mts",
-    "verify:all": "npm run test:all && npm run test:reading && npm run test:youtube && npm run test:olx-map && npm run test:olx-parser && npm run itest && npm run itest:player && npm run itest:mcq && npm run itest:binding && npm run itest:seed-day4 && npm run itest:certificates && npm run itest:admin-content && npm run olx:smoke && npm run storage:smoke",
+    "verify:all": "npm run test:all && npm run test:reading && npm run test:youtube && npm run test:olx-map && npm run test:olx-parser && npm run test:sample-content && npm run itest && npm run itest:player && npm run itest:mcq && npm run itest:binding && npm run itest:seed-day4 && npm run itest:certificates && npm run itest:admin-content && npm run olx:smoke && npm run storage:smoke",
     "check": "node --env-file=.env.local tests/visibility.check.mjs"
   },
   "dependencies": {
