@@ -77,6 +77,19 @@ export default async function EditCredentialPage({
 
       <AdminAlert ok={ok} err={err} fields={fields} />
 
+      {/* Day 7: the native structure builder. The readiness blockers listed below now
+          include structure and unit-payload problems, all of which are fixed in here. */}
+      <section className="admin-panel">
+        <h2>Course structure</h2>
+        <p>Add and reorder Sections, Subsections and Units, and set the certification rule.</p>
+        <Link
+          className="admin-btn admin-btn-primary"
+          href={`/admin/credentials/${credential.id}/builder`}
+        >
+          Open Builder
+        </Link>
+      </section>
+
       {Object.keys(blockers).length > 0 && (
         <div className="admin-alert admin-alert-warn">
           <p>Cannot be published yet:</p>

@@ -41,17 +41,32 @@ const SUCCESS_MESSAGES: Record<string, string> = {
   hided: "Hidden — no longer visible to learners.", // "hide" + "ed"
   unhided: "Unhidden — visible to learners again.", // "unhide" + "ed"
   banner: "Banner uploaded.",
+  // Day 7 — builder, certification rule, maintenance mode.
+  added: "Added.",
+  moved: "Order updated — learners see the new order immediately.",
+  archived: "Archived — hidden from learners. Nothing was deleted.",
+  deleted: "Deleted.",
+  rule: "Certification rule saved. Certificates already issued are unchanged.",
+  maintenance_on: "Maintenance mode is ON. Learners now see the maintenance page.",
+  maintenance_off: "Maintenance mode is OFF. The site is open again.",
 };
 
-/** Renders the ?ok= / ?err= feedback the server actions redirect back with. */
+/**
+ * Renders the ?ok= / ?err= feedback the server actions redirect back with.
+ *
+ * `detail` carries a single human-readable reason from our OWN validators (Day 7). It is
+ * never a driver message, so it cannot leak SQL, a stack trace, a path or a secret.
+ */
 export function AdminAlert({
   ok,
   err,
   fields,
+  detail,
 }: {
   ok?: string;
   err?: string;
   fields?: string;
+  detail?: string;
 }) {
   if (ok && SUCCESS_MESSAGES[ok]) {
     return <p className="admin-alert admin-alert-ok">{SUCCESS_MESSAGES[ok]}</p>;
@@ -62,6 +77,7 @@ export function AdminAlert({
     return (
       <div className="admin-alert admin-alert-err">
         <p>{message}</p>
+        {detail && <p>{detail}</p>}
         {failed.length > 0 && (
           <ul>
             {failed.map((f) => (

@@ -24,6 +24,7 @@ export default async function AdminLayout({
         <Link href="/admin/projects">Projects</Link>
         <Link href="/admin/credentials">Micro Credentials</Link>
         <Link href="/admin/programmes">Micro Programmes</Link>
+        <Link href="/admin/settings">Settings</Link>
       </nav>
       {children}
     </div>

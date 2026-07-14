@@ -10,6 +10,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/getCurrentUser";
 import { markReadingOrVideoComplete } from "@/lib/player/markComplete";
 import { submitMcqAttempt } from "@/lib/player/mcq";
+import { MAINTENANCE_PATH, shouldBlockMutation } from "@/lib/settings/maintenanceGuard";
 
 /** "Mark complete" for a reading/video unit, then return to the same unit. */
 export async function markCompleteAction(formData: FormData): Promise<void> {
@@ -18,6 +19,11 @@ export async function markCompleteAction(formData: FormData): Promise<void> {
 
   const user = await getCurrentUser();
   if (!user) redirect("/local-auth");
+
+  // Day 7: the page gate is not enough on its own — a form already rendered in a
+  // learner's browser could still post after maintenance was switched on. Learner writes
+  // are therefore refused at the action boundary too. Admins are not blocked.
+  if (await shouldBlockMutation()) redirect(MAINTENANCE_PATH);
 
   // The service re-validates that unitId belongs to credentialSlug (D4-CODEX-001)
   // and refuses to write on mismatch.
@@ -45,6 +51,9 @@ export async function submitMcqAction(formData: FormData): Promise<void> {
 
   const user = await getCurrentUser();
   if (!user) redirect("/local-auth");
+
+  // Day 7: refuse learner grading writes while maintenance is on (see markCompleteAction).
+  if (await shouldBlockMutation()) redirect(MAINTENANCE_PATH);
 
   const answers: Record<string, string> = {};
   for (const [key, value] of formData.entries()) {

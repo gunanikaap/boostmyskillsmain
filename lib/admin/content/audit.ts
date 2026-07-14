@@ -14,7 +14,17 @@
 import { query } from "@/lib/db/pool";
 import type { Queryable } from "@/lib/db/tx";
 
-export type AuditEntityType = "project" | "credential" | "programme";
+// Day 7 widens both unions for the native builder, the certification-rule editor and
+// maintenance mode. `setting` is the only entity type with no content_nodes row, so
+// its events carry a NULL entity_id (the column is nullable).
+export type AuditEntityType =
+  | "project"
+  | "credential"
+  | "programme"
+  | "section"
+  | "subsection"
+  | "unit"
+  | "setting";
 
 export type AuditAction =
   | "project_created"
@@ -33,7 +43,27 @@ export type AuditAction =
   | "programme_hidden"
   | "programme_unhidden"
   | "programme_credentials_linked"
-  | "banner_uploaded";
+  | "banner_uploaded"
+  // Day 7 — native builder
+  | "section_created"
+  | "section_updated"
+  | "section_archived"
+  | "section_deleted"
+  | "sections_reordered"
+  | "subsection_created"
+  | "subsection_updated"
+  | "subsection_archived"
+  | "subsection_deleted"
+  | "subsections_reordered"
+  | "unit_created"
+  | "unit_updated"
+  | "unit_archived"
+  | "unit_deleted"
+  | "units_reordered"
+  // Day 7 — certification rule + maintenance mode
+  | "certification_rule_updated"
+  | "maintenance_mode_enabled"
+  | "maintenance_mode_disabled";
 
 /** Values that are safe to persist in audit_events.diff. */
 export type AuditMetadata = Record<string, string | number | boolean | null | string[]>;
@@ -59,7 +89,8 @@ export async function recordAuditEvent(
   actorUserId: string,
   action: AuditAction,
   entityType: AuditEntityType,
-  entityId: string,
+  /** Null only for `setting` events, which have no content_nodes row. */
+  entityId: string | null,
   metadata: AuditMetadata = {},
   db: Queryable = { query },
 ): Promise<void> {

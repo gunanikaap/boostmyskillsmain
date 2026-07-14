@@ -20,6 +20,9 @@ import {
   listPublishedProgrammes,
 } from "@/lib/db/content";
 import { createProject, getAdminProject, listAdminProjects, updateProject } from "@/lib/admin/content/projects";
+// Day 7: publish readiness is structure-aware, so a credential must be given a valid
+// Section > Subsection > Unit before the Day 6 publish contract can be exercised.
+import { createSection, createSubsection, createUnit } from "@/lib/admin/builder/structure";
 import {
   createCredential,
   getAdminCredential,
@@ -484,6 +487,43 @@ async function main(): Promise<void> {
       [project.id],
     );
 
+    // DAY 7 — publish readiness is now STRUCTURE-AWARE, and this is the intended change:
+    // a Micro Credential with no Sections can no longer be published (Day 7 Phase 8, wired
+    // into this very publishNode call via readinessFor()). The Day 6 contract asserted
+    // below — publish sets published+visible, stamps published_at, makes the credential
+    // learner-visible without publishing its Project — is UNCHANGED. Only the precondition
+    // is stricter, so the credential is first given the minimal valid structure through the
+    // Day 7 builder services, exactly as an admin now would.
+    const refusedEmpty = await publishNode(adminId, "credential", credential.id);
+    check(
+      "DAY 7: a Micro Credential with NO Sections is refused publication",
+      !refusedEmpty.ok && refusedEmpty.code === "not_publishable",
+    );
+    const stillDraftAfterRefusal = await query<{ publication_status: string }>(
+      `SELECT publication_status FROM content_nodes WHERE id = $1`,
+      [credential.id],
+    );
+    check(
+      "DAY 7: the refused publish changed nothing (atomic)",
+      stillDraftAfterRefusal[0].publication_status === "draft",
+    );
+
+    const d7Section = await createSection(adminId, credential.id, { title: "Structure Section" });
+    if (d7Section.ok) createdNodeIds.push(d7Section.value.id);
+    const d7Sub = d7Section.ok
+      ? await createSubsection(adminId, d7Section.value.id, { title: "Structure Subsection" })
+      : null;
+    if (d7Sub?.ok) createdNodeIds.push(d7Sub.value.id);
+    const d7Unit = d7Sub?.ok
+      ? await createUnit(adminId, d7Sub.value.id, {
+          title: "Structure Reading",
+          unitType: "reading",
+          html: "<h2>Intro</h2><p>Reading content.</p>",
+        })
+      : null;
+    if (d7Unit?.ok) createdNodeIds.push(d7Unit.value.id);
+    check("DAY 7: the credential is given a valid Section > Subsection > Unit", d7Unit?.ok === true);
+
     const published = await publishNode(adminId, "credential", credential.id);
     check("admin CAN publish a Micro Credential", published.ok);
     check("publishing sets published", published.ok && published.value.publication_status === "published");
@@ -888,7 +928,16 @@ async function main(): Promise<void> {
     check("every audit event names the acting admin", events.every((e) => e.actor_id === adminId));
     check(
       "every audit event names its entity",
-      events.every((e) => ["project", "credential", "programme"].includes(e.entity_type) && e.entity_id),
+      // Day 7 widens the entity types: the builder audits section/subsection/unit events,
+      // and this test now authors structure (publish readiness requires it). Every content
+      // entity must still name a real node — only `setting` events may have a null
+      // entity_id, and none are produced here.
+      events.every(
+        (e) =>
+          ["project", "credential", "programme", "section", "subsection", "unit"].includes(
+            e.entity_type,
+          ) && e.entity_id,
+      ),
     );
 
     const serialized = JSON.stringify(events);
@@ -930,6 +979,24 @@ async function main(): Promise<void> {
     if (!draftNodeResult.ok) throw new Error("setup failed");
     const draftNode = draftNodeResult.value;
     createdNodeIds.push(draftNode.id);
+
+    // DAY 7: this probe is about publish/hide/unhide STATE SEPARATION, not about readiness.
+    // Since Day 7 refuses to publish a structureless credential, give it the minimal valid
+    // structure so the publish calls below actually exercise the state machine.
+    const stSection = await createSection(adminId, draftNode.id, { title: "State Section" });
+    if (stSection.ok) createdNodeIds.push(stSection.value.id);
+    const stSub = stSection.ok
+      ? await createSubsection(adminId, stSection.value.id, { title: "State Subsection" })
+      : null;
+    if (stSub?.ok) createdNodeIds.push(stSub.value.id);
+    const stUnit = stSub?.ok
+      ? await createUnit(adminId, stSub.value.id, {
+          title: "State Reading",
+          unitType: "reading",
+          html: "<p>State probe content.</p>",
+        })
+      : null;
+    if (stUnit?.ok) createdNodeIds.push(stUnit.value.id);
 
     const unhidDraft = await unhideNode(adminId, "credential", draftNode.id);
     check("unhiding a DRAFT does not publish it", unhidDraft.ok && unhidDraft.value.publication_status === "draft");

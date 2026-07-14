@@ -3,8 +3,9 @@ import { requireAdmin } from "@/lib/auth/requireAdmin";
 
 export const dynamic = "force-dynamic";
 
-// Day 6 built Content (Projects + Micro Credentials) and Programmes; the rest are
-// still placeholders for later days.
+// Day 6 built Content (Projects + Micro Credentials) and Programmes; Day 7 adds the
+// native builder (reached from a Micro Credential) and Settings. The rest are still
+// placeholders for later days.
 const SECTIONS: Array<{ title: string; desc: string; href?: string }> = [
   {
     title: "Content",
@@ -16,9 +17,18 @@ const SECTIONS: Array<{ title: string; desc: string; href?: string }> = [
     desc: "Micro Programmes and their credential membership.",
     href: "/admin/programmes",
   },
+  {
+    title: "Builder",
+    desc: "Sections, Subsections and Units — open a Micro Credential and choose Builder.",
+    href: "/admin/credentials",
+  },
+  {
+    title: "Settings",
+    desc: "Maintenance mode and platform configuration.",
+    href: "/admin/settings",
+  },
   { title: "OLX Import", desc: "Open edX OLX import jobs (Day 8+)." },
   { title: "Reports", desc: "Enrolment and progress analytics (later)." },
-  { title: "Settings", desc: "Platform configuration (later)." },
 ];
 
 export default async function AdminDashboardPage() {
