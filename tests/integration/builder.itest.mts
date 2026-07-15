@@ -109,7 +109,7 @@ async function main(): Promise<void> {
     const badActor = await createSection("not-a-uuid", credId, { title: "Nope" });
     check("a malformed actor id is forbidden, not a DB error", !badActor.ok && badActor.code === "forbidden");
 
-    const learnerMove = await moveStructureNode(learnerId, "section", randomUUID(), "up");
+    const learnerMove = await moveStructureNode(learnerId, credId, "section", randomUUID(), "up");
     check("a learner cannot reorder", !learnerMove.ok && learnerMove.code === "forbidden");
 
     const learnerRule = await updateCredentialCertificationRule(learnerId, credId, {
@@ -127,14 +127,14 @@ async function main(): Promise<void> {
     if (!s1.ok) throw new Error("cannot continue without a section");
     createdIds.push(s1.value.id);
 
-    const sub1 = await createSubsection(adminId, s1.value.id, { title: "Subsection One" });
+    const sub1 = await createSubsection(adminId, credId, s1.value.id, { title: "Subsection One" });
     check("a Subsection is created under a Section", sub1.ok);
     if (!sub1.ok) throw new Error("cannot continue without a subsection");
     createdIds.push(sub1.value.id);
 
-    const uReading = await createUnit(adminId, sub1.value.id, READING);
-    const uVideo = await createUnit(adminId, sub1.value.id, VIDEO);
-    const uMcq = await createUnit(adminId, sub1.value.id, MCQ);
+    const uReading = await createUnit(adminId, credId, sub1.value.id, READING);
+    const uVideo = await createUnit(adminId, credId, sub1.value.id, VIDEO);
+    const uMcq = await createUnit(adminId, credId, sub1.value.id, MCQ);
     check("a Reading Unit is created under a Subsection", uReading.ok);
     check("a Video Unit is created under a Subsection", uVideo.ok);
     check("an MCQ Unit is created under a Subsection", uMcq.ok);
@@ -152,21 +152,21 @@ async function main(): Promise<void> {
       "a Section under a PROGRAMME is rejected — no programme-authored hierarchy",
       !sectionUnderProgramme.ok && sectionUnderProgramme.code === "invalid_link",
     );
-    const subUnderCredential = await createSubsection(adminId, credId, { title: "Bad" });
+    const subUnderCredential = await createSubsection(adminId, credId, credId, { title: "Bad" });
     check(
       "a Subsection directly under a Credential is rejected (level skipped)",
       !subUnderCredential.ok && subUnderCredential.code === "invalid_link",
     );
-    const unitUnderSection = await createUnit(adminId, s1.value.id, READING);
+    const unitUnderSection = await createUnit(adminId, credId, s1.value.id, READING);
     check(
       "a Unit directly under a Section is rejected (level skipped)",
       !unitUnderSection.ok && unitUnderSection.code === "invalid_link",
     );
-    const unitUnderUnit = await createUnit(adminId, uReading.value.id, READING);
+    const unitUnderUnit = await createUnit(adminId, credId, uReading.value.id, READING);
     check("a Unit under a UNIT is rejected — a unit is never a parent", !unitUnderUnit.ok && unitUnderUnit.code === "invalid_link");
-    const subUnderProgramme = await createSubsection(adminId, fx.programmeId, { title: "Bad" });
+    const subUnderProgramme = await createSubsection(adminId, credId, fx.programmeId, { title: "Bad" });
     check("a Subsection under a PROGRAMME is rejected", !subUnderProgramme.ok && subUnderProgramme.code === "invalid_link");
-    const unitUnderProgramme = await createUnit(adminId, fx.programmeId, READING);
+    const unitUnderProgramme = await createUnit(adminId, credId, fx.programmeId, READING);
     check("a Unit under a PROGRAMME is rejected", !unitUnderProgramme.ok && unitUnderProgramme.code === "invalid_link");
     const sectionUnderMissing = await createSection(adminId, randomUUID(), { title: "Bad" });
     check("a Section under a non-existent parent is not_found", !sectionUnderMissing.ok && sectionUnderMissing.code === "not_found");
@@ -175,21 +175,21 @@ async function main(): Promise<void> {
     section("");
     section("Typed unit payloads are rejected server-side when unsafe:");
     // -----------------------------------------------------------------------
-    const badVideo = await createUnit(adminId, sub1.value.id, {
+    const badVideo = await createUnit(adminId, credId, sub1.value.id, {
       title: "Bad video",
       unitType: "video",
       youtubeRef: '<iframe src="https://evil.example"></iframe>',
     });
     check("an iframe payload is refused for a Video unit", !badVideo.ok && badVideo.code === "invalid_input");
 
-    const badReading = await createUnit(adminId, sub1.value.id, {
+    const badReading = await createUnit(adminId, credId, sub1.value.id, {
       title: "Bad reading",
       unitType: "reading",
       html: "<p>hi</p><script>alert(1)</script>",
     });
     check("a <script> payload is refused for a Reading unit", !badReading.ok && badReading.code === "invalid_input");
 
-    const badMcq = await createUnit(adminId, sub1.value.id, {
+    const badMcq = await createUnit(adminId, credId, sub1.value.id, {
       title: "Bad mcq",
       unitType: "mcq",
       passMark: 50,
@@ -250,7 +250,7 @@ async function main(): Promise<void> {
       tree1.value.sections[0].subsections[0].units.map((u) => u.position).join(",") === "1,2,3",
     );
 
-    const moved = await moveStructureNode(adminId, "unit", uMcq.value.id, "up");
+    const moved = await moveStructureNode(adminId, credId, "unit", uMcq.value.id, "up");
     check("moving the MCQ unit up succeeds", moved.ok);
 
     const tree2 = await listCredentialStructure(adminId, credId);
@@ -262,7 +262,7 @@ async function main(): Promise<void> {
     );
 
     const first = tree2.value.sections[0].subsections[0].units[0];
-    const nudge = await moveStructureNode(adminId, "unit", first.id, "up");
+    const nudge = await moveStructureNode(adminId, credId, "unit", first.id, "up");
     const tree3 = await listCredentialStructure(adminId, credId);
     check("moving the FIRST unit up is a successful no-op, not an error", nudge.ok);
     check(
@@ -273,30 +273,30 @@ async function main(): Promise<void> {
     );
 
     section("Reorder — explicit full reorder rejects bad input:");
-    const dup = await reorderChildren(adminId, sub1.value.id, "unit", [
+    const dup = await reorderChildren(adminId, credId, sub1.value.id, "unit", [
       uReading.value.id,
       uReading.value.id,
       uVideo.value.id,
     ]);
     check("a DUPLICATE id is rejected", !dup.ok && dup.code === "invalid_input");
 
-    const missing = await reorderChildren(adminId, sub1.value.id, "unit", [uReading.value.id]);
+    const missing = await reorderChildren(adminId, credId, sub1.value.id, "unit", [uReading.value.id]);
     check("an OMITTED sibling is rejected", !missing.ok && missing.code === "invalid_input");
 
-    const foreign = await reorderChildren(adminId, sub1.value.id, "unit", [
+    const foreign = await reorderChildren(adminId, credId, sub1.value.id, "unit", [
       uReading.value.id,
       uVideo.value.id,
       fx.unitIds[0], // a unit belonging to ANOTHER subsection
     ]);
     check("a FOREIGN (cross-parent) id is rejected", !foreign.ok && foreign.code === "invalid_input");
 
-    const wrongParent = await reorderChildren(adminId, credId, "unit", [uReading.value.id]);
+    const wrongParent = await reorderChildren(adminId, credId, credId, "unit", [uReading.value.id]);
     check(
       "reordering units under a CREDENTIAL is rejected (wrong parent kind)",
       !wrongParent.ok && wrongParent.code === "invalid_link",
     );
 
-    const goodReorder = await reorderChildren(adminId, sub1.value.id, "unit", [
+    const goodReorder = await reorderChildren(adminId, credId, sub1.value.id, "unit", [
       uVideo.value.id,
       uReading.value.id,
       uMcq.value.id,
@@ -338,7 +338,7 @@ async function main(): Promise<void> {
     check("the refused publish did not change the credential (atomic)", stillDraft[0].publication_status === "draft");
 
     // An empty SUBSECTION also blocks.
-    const subEmpty = await createSubsection(adminId, sEmpty.value.id, { title: "Empty Subsection" });
+    const subEmpty = await createSubsection(adminId, credId, sEmpty.value.id, { title: "Empty Subsection" });
     if (!subEmpty.ok) throw new Error("subsection create failed");
     createdIds.push(subEmpty.value.id);
 
@@ -349,7 +349,7 @@ async function main(): Promise<void> {
     );
 
     // Archiving the incomplete branch is a legitimate way to become publishable.
-    const archived = await archiveStructureNode(adminId, "section", sEmpty.value.id);
+    const archived = await archiveStructureNode(adminId, credId, "section", sEmpty.value.id);
     check("the incomplete Section can be archived", archived.ok);
 
     const r3 = await getPublishReadinessReport(adminId, credId);
@@ -377,7 +377,7 @@ async function main(): Promise<void> {
     check("re-publishing is refused while a unit payload is invalid", !rePublish.ok && rePublish.code === "not_publishable");
 
     // Repair it through the service.
-    const fixed = await updateUnit(adminId, uVideo.value.id, VIDEO);
+    const fixed = await updateUnit(adminId, credId, uVideo.value.id, VIDEO);
     check("the unit is repaired through the builder", fixed.ok);
     const r5 = await getPublishReadinessReport(adminId, credId);
     check("readiness passes again after the repair", r5.ok && r5.value.ok);
@@ -404,7 +404,7 @@ async function main(): Promise<void> {
     );
 
     section("Reorder immediately changes the learner's order:");
-    await moveStructureNode(adminId, "unit", uMcq.value.id, "up");
+    await moveStructureNode(adminId, credId, "unit", uMcq.value.id, "up");
     const player2 = await getCredentialPlayer(learnerId, credSlug);
     check(
       "after an admin reorder, the learner order changes to match",
@@ -443,7 +443,7 @@ async function main(): Promise<void> {
     const safety = await canDeleteStructureNode(uMcq.value.id);
     check("the MCQ unit is now UNDELETABLE (it has an attempt)", !safety.deletable);
 
-    const refused = await deleteStructureNode(adminId, "unit", uMcq.value.id);
+    const refused = await deleteStructureNode(adminId, credId, "unit", uMcq.value.id);
     check("deleting a unit with learner history is REFUSED", !refused.ok && refused.code === "conflict");
 
     const stillThere = await query<{ n: number }>(
@@ -458,7 +458,7 @@ async function main(): Promise<void> {
     check("the learner's attempt survives untouched", historyIntact[0].n === 1);
 
     section("Archiving is the safe alternative, and it never touches learner data:");
-    const arch = await archiveStructureNode(adminId, "unit", uMcq.value.id);
+    const arch = await archiveStructureNode(adminId, credId, "unit", uMcq.value.id);
     check("the used unit CAN be archived", arch.ok);
     const afterArchive = await query<{ n: number }>(
       `SELECT count(*)::int AS n FROM assessment_attempts WHERE node_id = $1`,
@@ -473,10 +473,10 @@ async function main(): Promise<void> {
     );
 
     section("An UNUSED unit can be deleted, and siblings renormalise:");
-    const spare = await createUnit(adminId, sub1.value.id, { ...READING, title: "Spare unit" });
+    const spare = await createUnit(adminId, credId, sub1.value.id, { ...READING, title: "Spare unit" });
     if (!spare.ok) throw new Error("spare create failed");
     createdIds.push(spare.value.id);
-    const del = await deleteStructureNode(adminId, "unit", spare.value.id);
+    const del = await deleteStructureNode(adminId, credId, "unit", spare.value.id);
     check("a unit with no learner history is deleted", del.ok);
     const gone = await query<{ deleted_at: string | null }>(
       `SELECT deleted_at FROM content_nodes WHERE id = $1`,

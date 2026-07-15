@@ -46,12 +46,13 @@
     "itest:admin-content": "node --env-file=.env.local --import tsx tests/integration/admin-content.itest.mts",
     "olx:smoke": "node --import tsx scripts/olx-smoke.mts",
     "storage:smoke": "node --env-file=.env.local --import tsx tests/integration/storage-static.itest.mts",
-    "verify:all": "npm run test:all && npm run test:reading && npm run test:youtube && npm run test:olx-map && npm run test:olx-parser && npm run itest && npm run itest:player && npm run itest:mcq && npm run itest:binding && npm run itest:seed-day4 && npm run itest:certificates && npm run itest:admin-content && npm run olx:smoke && npm run storage:smoke && npm run itest:builder && npm run itest:maintenance",
+    "verify:all": "npm run test:all && npm run test:reading && npm run test:youtube && npm run test:olx-map && npm run test:olx-parser && npm run itest && npm run itest:player && npm run itest:mcq && npm run itest:binding && npm run itest:seed-day4 && npm run itest:certificates && npm run itest:admin-content && npm run olx:smoke && npm run storage:smoke && npm run itest:builder && npm run itest:builder-context && npm run itest:maintenance",
     "check": "node --env-file=.env.local tests/visibility.check.mjs",
     "test:builder": "node --import tsx tests/builder.check.mts",
     "test:maintenance": "node --import tsx tests/maintenance.check.mts",
     "itest:builder": "node --env-file=.env.local --import tsx tests/integration/builder.itest.mts",
-    "itest:maintenance": "node --env-file=.env.local --import tsx tests/integration/maintenance.itest.mts"
+    "itest:maintenance": "node --env-file=.env.local --import tsx tests/integration/maintenance.itest.mts",
+    "itest:builder-context": "node --env-file=.env.local --import tsx tests/integration/builder-context.itest.mts"
   },
   "dependencies": {
     "fast-xml-parser": "^4.5.7",

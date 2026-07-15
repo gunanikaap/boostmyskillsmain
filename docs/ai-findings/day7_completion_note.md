@@ -1,5 +1,13 @@
 # Day 7 — Completion Note (Native Builder, Publish Readiness, Certification Rule, Maintenance Mode)
 
+> **STATUS (2026-07-15): Codex returned NO-GO on the first candidate (`3a7c071`); this has been
+> remediated on a fresh branch. See [§9 Codex NO-GO remediation](#9-codex-no-go-remediation) for the
+> authoritative account. The current review target is branch
+> `day7-native-builder-maintenance-remediation` at its HEAD, based on the reviewed Day 6 baseline
+> `70939dc`. This candidate is NOT yet independently verified — a new Codex re-review is required before
+> any GO. Sections 1–8 below describe the original session; where they conflict with §9 (the baseline
+> lineage in §1, and the "no exploitable defects" line in §6), §9 is correct.**
+
 ## 1. Starting point and safety gate
 
 | Item | Value |
@@ -208,7 +216,10 @@ entity types. No Day 6 behaviour was weakened; only the test's precondition was 
 An independent adversarial review swept the whole Day 7 changeset against a threat list (authz/IDOR, SQLi,
 answer-key leakage, XSS incl. mutation/entity/split-tag bypasses, unsafe YouTube, destructive deletion, reorder
 boundary crossing, publish bypass, maintenance lockout/fail-safe/privacy, transaction integrity, error leakage).
-**Verdict: no exploitable defects.** Two Low/informational observations were noted:
+**Verdict at the time: no exploitable defects.** This claim was later DISPROVEN by the independent Codex
+review, which found a High cross-Credential context bypass (D7-CX-001) that this in-session review missed —
+see §9. The remediation adds an authoritative context gate and 41 cross-Credential regression checks. Two
+Low/informational observations were also noted here at the time:
 
 1. `deleteStructureNode` had a check-then-act window — `canDeleteStructureNode` ran outside the delete
    transaction. Harm was already negligible (learner rows survive via `ON DELETE RESTRICT`), but it was
@@ -240,3 +251,110 @@ boundary crossing, publish bypass, maintenance lockout/fail-safe/privacy, transa
   service/action integration tests instead.
 - The reading editor is a raw-HTML textarea (no WYSIWYG) — the brief forbids adding a rich-text editor unless
   already installed; none is.
+
+## 9. Codex NO-GO remediation
+
+### Verdict and provenance
+- **Initial rejected candidate:** `3a7c0711ec986ae02b6f5198eab4c5c8da8f52db` (branch + tag
+  `day7-native-builder-maintenance`).
+- **Codex verdict:** **NO-GO** (`Code Review Outputs/_adequacy_audit_codex/day7_codex_verification.md`).
+- **Finding counts:** Critical 0, High 1, Medium 1, Low 1, Informational 1.
+- **Rejected candidate preserved** unchanged at the archival branch `day7-codex-nogo-3a7c071` and at the
+  existing `day7-native-builder-maintenance` tag/branch. Nothing was amended, force-moved, or deleted.
+- **Clean remediation baseline:** branch `day7-native-builder-maintenance-remediation`, based on the reviewed
+  Day 6 tag `day6-admin-content-crud-publish-reviewed` (`70939dc707718d63802ded59afc27493ce2f92af`).
+
+### D7-CX-001 — HIGH — cross-Credential builder-action context bypass — FIXED
+- **Issue:** builder actions carried the route `credentialId` only for redirect/revalidate; the mutating
+  services validated node kind but not that the target node (or a create's parent) belonged to that
+  Credential. A POST from Credential A's builder naming a Credential B node mutated B's tree and redirected
+  to A with `?ok=added`. (The create-Section path was the sharpest hole: the action passed the form's
+  `parentId` — not the route credential — straight through as the parent.)
+- **Reproduction (Codex):** `cross_create_redirect=/admin/credentials/<credB>/builder?ok=added`,
+  `cross_create_parent_is_credA=true`, `cross_update_changed_section_under_credA=true`.
+- **Fix — authoritative ownership helper** `lib/admin/builder/context.ts`:
+  - `resolveOwningCredentialId(nodeId)` walks `contains` edges up to the owning Credential (a Credential
+    resolves to itself), bounded-depth, from `content_nodes`/`content_links` only — no second hierarchy model.
+  - `assertNodeInCredential(credentialId, nodeId, expectedKind)` proves the node exists, is exactly the
+    expected kind, and belongs to `credentialId`; any mismatch is a safe `not_found` that reveals nothing
+    about the other Credential.
+- **Wired into every builder mutation**, threaded as a required `credentialId` context and checked INSIDE the
+  write transaction (so a mismatch performs no node write, no link write, no reorder, no audit row, no
+  publication change):
+  - Sections: create (parent = the route Credential; the form `parentId` is now ignored), update, archive,
+    delete, move up/down, reorder.
+  - Subsections: create (parent Section must belong to the Credential), update, archive, delete, move, reorder.
+  - Units: create (parent Subsection must belong to the Credential), update, archive, delete, move, reorder.
+  - Kind-vs-ownership error codes are ordered so a wrong-kind parent stays `invalid_link` (preserving the
+    existing hierarchy rejections) while a wrong-Credential target/parent is `not_found`.
+- **Authoritative revalidation/redirect:** a successful service call now proves the node belongs to the route
+  `credentialId`, so the existing redirect/revalidate to that id is provably correct; a mismatch returns an
+  error redirect (no `ok=`).
+- **Certification-rule + publish-readiness:** already operate on the Credential id directly (the target IS the
+  Credential), so they had no cross-node surface; unchanged.
+- **Files:** `lib/admin/builder/context.ts` (new), `structure.ts`, `reorder.ts`, `builderActions.ts`.
+
+### D7-CX-001 — regression tests added
+- **New** `tests/integration/builder-context.itest.mts` — **41 checks**, driving BOTH the real services AND
+  the real server-action layer (`performX` with `FormData` + injected `requireAdmin`), with two real
+  Credentials A and B each having Section/Subsection/Unit:
+  - All 19 required negatives (update/archive/delete/move/reorder of B's Section/Subsection/Unit from A;
+    create Subsection/Unit under B's nodes from A; reorder rejecting B's sibling; mismatched parent/target;
+    wrong-kind id; nonexistent UUID).
+  - No-side-effect evidence: no audit event written, target titles/state/order unchanged, `progress_records`
+    and `assessment_attempts` for B's history-bearing unit unchanged.
+  - Action-layer exploit path: forged cross-Credential create/update/move/archive/delete all return an error
+    redirect (no `ok=`) and write nothing.
+  - Positive controls: the same admin using B's correct context updates/creates successfully (service and
+    action).
+- Registered as `itest:builder-context` and inserted into `verify:all` (after `itest:builder`).
+
+### D7-CX-002 — MEDIUM — unreviewed sample-content commits in the release range — FIXED
+- The rejected tag's range `70939dc..3a7c071` contained two unrelated sample-content commits (`1c7ff99`,
+  `af5dbf0`). The remediation branch was reconstructed from the reviewed Day 6 tag and the Day 7
+  implementation cherry-picked WITHOUT those commits. The only cherry-pick conflict was `package.json`, whose
+  sample-content scripts (`seed:sample-content`, `verify:sample-content`, `test:sample-content`,
+  `itest:sample-content`, and the `test:sample-content` reference inside `verify:all`) were dropped.
+- **Verified:** `git diff 70939dc..HEAD` contains only Day 7 source/tests/docs — no `admin-import/**`, no
+  `data/sample-content/**`, no sample seed/verify scripts, no historical migration or seed edit, no lockfile
+  change. The Day 7 implementation has no dependency on committed sample data; integration tests build their
+  own isolated fixtures transactionally and clean them up.
+
+### D7-CX-003 — LOW — dev-mode HTTP verification gap — RESOLVED
+- Codex could not start `next dev` under its job runner. On the intended local dev machine `next dev` reached
+  ready and the previously-missing checks were exercised over real dev HTTP (port 3002, local-auth cookies):
+  - admin reaches the builder (`/admin/credentials/<id>/builder` → 200) and `/admin/settings` → 200;
+  - learner and anonymous are denied the builder (307 → `/forbidden`);
+  - maintenance ON: learner `/courses` → 307 `/maintenance`, `/` stays 200, admin `/admin/settings` and the
+    builder still 200 (bypass); maintenance OFF: learner `/courses` recovers to 200;
+  - a live forged cross-Credential update POST through the real server action returned `?err=not_found` and
+    left Credential B's Section title unchanged.
+- **Storage-test note:** Codex's `verify:all` needed a filesystem escalation for a `.local-storage/__test__`
+  mkdir in the Day 6 `test:storage` check — a Codex-sandbox permission limitation, not a code defect. On this
+  machine `verify:all` (including `test:storage`) passes with **no escalation**. The Day 6 storage test is part
+  of the reviewed baseline and unrelated to Day 7, so it was intentionally left unmodified to keep the
+  `70939dc..HEAD` diff strictly Day 7.
+
+### D7-CX-004 — INFORMATIONAL — branch/tag name ambiguity — DOCUMENTED
+- The rejected `day7-native-builder-maintenance` branch and tag share a name, so bare refs are ambiguous. All
+  remediation scripts and docs use explicit `refs/heads/...` / `refs/tags/...` / full hashes. The remediation
+  branch name (`day7-native-builder-maintenance-remediation`) is distinct, and the intended future reviewed
+  tag (`day7-native-builder-maintenance-reviewed`) is distinct from any branch — so no new ambiguous pair is
+  introduced. No same-named tag is created in this session.
+
+### Commands re-run on the remediation branch (exact results)
+- `npm run typecheck` → exit 0 (PASS).
+- `npm run lint` → exit 0 (PASS).
+- `npm run build` → exit 0 (PASS; gated routes dynamic).
+- `npm run verify:all` → exit 0 (PASS), **no escalation**. New/changed suite counts: builder pure 107,
+  maintenance pure 24, **builder-context itest 41**, builder itest 99, maintenance itest 30, admin-content
+  itest 217; all Day 1–6 suites green.
+- Focused: `itest:builder-context` 41 PASS; `itest:builder` 99 PASS; `itest:admin-content` 217 PASS.
+- Runtime dev HTTP (port 3002): as listed under D7-CX-003.
+- DB checks: `maintenance_mode = {"enabled": false}` (disabled); zero leftover Day 7 test nodes.
+
+### Confirmations
+- **Maintenance mode is left DISABLED** (verified directly in the DB after all tests and runtime).
+- **Cleanup:** all builder/maintenance/context fixtures use random UUIDs and self-delete in `finally`; a DB
+  sweep for leftover test titles returned 0. Dev listeners on ports 3000/3002 were stopped.
+- **A Codex re-review is still required.** This candidate is not claimed GO or independently verified.

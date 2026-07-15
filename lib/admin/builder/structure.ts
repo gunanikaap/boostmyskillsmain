@@ -28,6 +28,7 @@ import {
   getParentProject,
 } from "@/lib/admin/content/nodes";
 import { isUuid } from "@/lib/admin/content/validators";
+import { assertNodeInCredential, resolveOwningCredentialId } from "./context";
 import { readUnitType } from "@/lib/player/unitContent";
 import type { AdminResult, PublicationStatus, Visibility } from "@/lib/admin/content/types";
 import type {
@@ -295,9 +296,9 @@ async function insertStructureNode(
 /**
  * Verify the parent exists, is the RIGHT KIND, and may legally contain this child.
  *
- * The parent's node_type comes from the DATABASE, never from the form. That is what
- * makes "create a unit under a programme" or "create a section under a unit"
- * impossible rather than merely discouraged.
+ * The parent's node_type comes from the DATABASE, never from the form. That is what makes
+ * "create a unit under a programme" or "create a section under a unit" impossible rather
+ * than merely discouraged. A wrong-kind parent is `invalid_link`; missing is `not_found`.
  */
 async function resolveParent(
   childType: StructureNodeType,
@@ -314,17 +315,29 @@ async function resolveParent(
   if (!parent) return { ok: false, code: "not_found" };
 
   const expected = PARENT_OF[childType];
-  if (parent.node_type !== expected) {
+  if (parent.node_type !== expected) return { ok: false, code: "invalid_link" };
+  if (!validateParentChildPair(parent.node_type, childType, "contains").ok) {
     return { ok: false, code: "invalid_link" };
   }
-  const pair = validateParentChildPair(parent.node_type, childType, "contains");
-  if (!pair.ok) return { ok: false, code: "invalid_link" };
-
   return { ok: true, value: { id: parent.id } };
 }
 
+/**
+ * Insert a structure node under `parentId`, binding the write to the route Credential.
+ *
+ * Two server-side gates, both INSIDE the write transaction so neither can race the insert:
+ *   1. `resolveParent` — the parent must be the right KIND (wrong kind is `invalid_link`),
+ *      which is what forbids "a unit under a programme" or "a section under a unit".
+ *   2. Ownership (Codex D7-CX-001) — the parent must belong to the Credential whose builder
+ *      is acting. `resolveOwningCredentialId(parentId)` returns the parent's owning credential
+ *      (itself when the parent IS the credential, i.e. Section creation), and it must equal
+ *      `credentialId`. A parent under a DIFFERENT credential is `not_found`, revealing nothing
+ *      about it. So an admin on Credential A's builder cannot create a Subsection/Unit under
+ *      Credential B by posting B's parent id with A's context.
+ */
 async function createStructureNode(
   actorId: string | null,
+  credentialId: string,
   childType: StructureNodeType,
   parentId: string,
   title: string,
@@ -335,22 +348,25 @@ async function createStructureNode(
   const actor = await requireAdminActor(actorId);
   if (!actor.ok) return actor;
 
-  const parent = await resolveParent(childType, parentId, { query });
-  if (!parent.ok) return parent;
-
   try {
     return await withTransaction(async (tx) => {
+      const parent = await resolveParent(childType, parentId, tx);
+      if (!parent.ok) return parent;
+
+      const owner = await resolveOwningCredentialId(parentId, tx);
+      if (owner !== credentialId) return { ok: false as const, code: "not_found" as const };
+
       const slug = await generateUniqueSlug(childType, title, {}, tx);
       const node = await insertStructureNode(childType, slug, title.trim(), metadata, tx);
-      const position = await nextPosition(parent.value.id, tx);
-      await linkNodes(parent.value.id, node.id, "contains", position, tx);
+      const position = await nextPosition(parentId, tx);
+      await linkNodes(parentId, node.id, "contains", position, tx);
 
       await recordAuditEvent(
         actor.value.id,
         auditAction,
         childType,
         node.id,
-        { slug: node.slug, parent_id: parent.value.id, position, ...auditExtra },
+        { slug: node.slug, parent_id: parentId, credential_id: credentialId, position, ...auditExtra },
         tx,
       );
       return { ok: true as const, value: node };
@@ -370,11 +386,13 @@ export async function createSection(
   if (!validation.ok) {
     return { ok: false, code: "invalid_input", fieldErrors: { title: validation.error! } };
   }
-  return createStructureNode(actorId, "section", credentialId, input.title, {}, "section_created");
+  // A Section's parent is the route Credential itself.
+  return createStructureNode(actorId, credentialId, "section", credentialId, input.title, {}, "section_created");
 }
 
 export async function createSubsection(
   actorId: string | null,
+  credentialId: string,
   sectionId: string,
   input: SubsectionInput,
 ): Promise<AdminResult<{ id: string; slug: string; title: string }>> {
@@ -382,11 +400,12 @@ export async function createSubsection(
   if (!validation.ok) {
     return { ok: false, code: "invalid_input", fieldErrors: { title: validation.error! } };
   }
-  return createStructureNode(actorId, "subsection", sectionId, input.title, {}, "subsection_created");
+  return createStructureNode(actorId, credentialId, "subsection", sectionId, input.title, {}, "subsection_created");
 }
 
 export async function createUnit(
   actorId: string | null,
+  credentialId: string,
   subsectionId: string,
   input: UnitInput,
 ): Promise<AdminResult<{ id: string; slug: string; title: string }>> {
@@ -396,6 +415,7 @@ export async function createUnit(
   }
   return createStructureNode(
     actorId,
+    credentialId,
     "unit",
     subsectionId,
     input.title,
@@ -411,6 +431,7 @@ export async function createUnit(
 
 async function updateStructureNode(
   actorId: string | null,
+  credentialId: string,
   nodeType: StructureNodeType,
   id: string,
   title: string,
@@ -424,6 +445,11 @@ async function updateStructureNode(
   if (!before) return { ok: false, code: "not_found" };
 
   return withTransaction(async (tx) => {
+    // Route-context gate (Codex D7-CX-001): the target node must belong to the Credential
+    // whose builder is acting. Runs in the same transaction as the write.
+    const context = await assertNodeInCredential(credentialId, id, nodeType, tx);
+    if (!context.ok) return context;
+
     // metadata is REPLACED for a unit (a payload edit must be able to remove a question,
     // which a shallow `||` merge could not do) and left alone when null.
     const rows = await tx.query<{ id: string; title: string }>(
@@ -455,6 +481,7 @@ async function updateStructureNode(
 
 export async function updateSection(
   actorId: string | null,
+  credentialId: string,
   sectionId: string,
   input: SectionInput,
 ): Promise<AdminResult<{ id: string; title: string }>> {
@@ -462,11 +489,12 @@ export async function updateSection(
   if (!validation.ok) {
     return { ok: false, code: "invalid_input", fieldErrors: { title: validation.error! } };
   }
-  return updateStructureNode(actorId, "section", sectionId, input.title, null, "section_updated");
+  return updateStructureNode(actorId, credentialId, "section", sectionId, input.title, null, "section_updated");
 }
 
 export async function updateSubsection(
   actorId: string | null,
+  credentialId: string,
   subsectionId: string,
   input: SubsectionInput,
 ): Promise<AdminResult<{ id: string; title: string }>> {
@@ -476,6 +504,7 @@ export async function updateSubsection(
   }
   return updateStructureNode(
     actorId,
+    credentialId,
     "subsection",
     subsectionId,
     input.title,
@@ -486,6 +515,7 @@ export async function updateSubsection(
 
 export async function updateUnit(
   actorId: string | null,
+  credentialId: string,
   unitId: string,
   input: UnitInput,
 ): Promise<AdminResult<{ id: string; title: string }>> {
@@ -495,6 +525,7 @@ export async function updateUnit(
   }
   return updateStructureNode(
     actorId,
+    credentialId,
     "unit",
     unitId,
     input.title,
@@ -551,6 +582,7 @@ export async function canDeleteStructureNode(
  */
 export async function archiveStructureNode(
   actorId: string | null,
+  credentialId: string,
   nodeType: StructureNodeType,
   id: string,
 ): Promise<AdminResult<{ id: string }>> {
@@ -561,6 +593,10 @@ export async function archiveStructureNode(
   if (!node) return { ok: false, code: "not_found" };
 
   return withTransaction(async (tx) => {
+    // Route-context gate (Codex D7-CX-001), inside the write transaction.
+    const context = await assertNodeInCredential(credentialId, id, nodeType, tx);
+    if (!context.ok) return context;
+
     const rows = await tx.query<{ id: string }>(
       `UPDATE content_nodes
           SET publication_status = 'archived'::publication_status,
@@ -595,6 +631,7 @@ export async function archiveStructureNode(
  */
 export async function deleteStructureNode(
   actorId: string | null,
+  credentialId: string,
   nodeType: StructureNodeType,
   id: string,
 ): Promise<AdminResult<{ id: string }>> {
@@ -617,6 +654,11 @@ export async function deleteStructureNode(
   }
 
   return withTransaction(async (tx) => {
+    // Route-context gate (Codex D7-CX-001): bind the target to the route Credential BEFORE
+    // any delete, inside the transaction, so a mismatch performs no soft-delete and no audit.
+    const context = await assertNodeInCredential(credentialId, id, nodeType, tx);
+    if (!context.ok) return context;
+
     const ids = await descendantIds(id, tx);
     const parentId = node.parentId;
 

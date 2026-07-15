@@ -22,6 +22,7 @@ import { withTransaction, type Queryable } from "@/lib/db/tx";
 import { requireAdminActor } from "@/lib/admin/content/guard";
 import { recordAuditEvent, type AuditAction } from "@/lib/admin/content/audit";
 import { isUuid } from "@/lib/admin/content/validators";
+import { assertNodeInCredential, resolveOwningCredentialId } from "./context";
 import type { AdminResult } from "@/lib/admin/content/types";
 import type { MoveDirection, StructureNodeType } from "./types";
 import { PARENT_OF, validateParentChildPair } from "./validators";
@@ -110,6 +111,7 @@ async function assertParentKind(
  */
 export async function moveStructureNode(
   actorId: string | null,
+  credentialId: string,
   nodeType: StructureNodeType,
   nodeId: string,
   direction: MoveDirection,
@@ -120,6 +122,12 @@ export async function moveStructureNode(
   if (direction !== "up" && direction !== "down") return { ok: false, code: "invalid_input" };
 
   return withTransaction(async (tx) => {
+    // Route-context gate (Codex D7-CX-001): the node being moved must belong to the route
+    // Credential. Because the node is verified under the credential, so is its parent and
+    // every sibling it reorders against.
+    const context = await assertNodeInCredential(credentialId, nodeId, nodeType, tx);
+    if (!context.ok) return context;
+
     // The node's parent comes from the database, never from the form.
     const parentRows = await tx.query<{ parent_id: string }>(
       `SELECT cl.parent_id
@@ -178,6 +186,7 @@ export async function moveStructureNode(
  */
 export async function reorderChildren(
   actorId: string | null,
+  credentialId: string,
   parentId: string,
   childType: StructureNodeType,
   orderedIds: string[],
@@ -197,8 +206,16 @@ export async function reorderChildren(
   }
 
   return withTransaction(async (tx) => {
+    // Kind first (a wrong-kind parent is `invalid_link`), then ownership (Codex D7-CX-001):
+    // the parent must belong to the route Credential, or reordering is rejected as
+    // `not_found` before any position is written. Reordering B's Section list from A's
+    // context therefore fails, and because every sibling is a child of this validated
+    // parent, the whole reorder set is bound to the Credential too.
     const kind = await assertParentKind(parentId, childType, tx);
     if (!kind.ok) return kind;
+
+    const owner = await resolveOwningCredentialId(parentId, tx);
+    if (owner !== credentialId) return { ok: false as const, code: "not_found" as const };
 
     const siblings = await lockSiblings(parentId, childType, tx);
     const siblingIds = new Set(siblings.map((s) => s.child_id));
@@ -229,23 +246,34 @@ export async function reorderChildren(
   });
 }
 
-// Named helpers the specification asks for by name.
-export const moveSectionUp = (actorId: string | null, id: string) =>
-  moveStructureNode(actorId, "section", id, "up");
-export const moveSectionDown = (actorId: string | null, id: string) =>
-  moveStructureNode(actorId, "section", id, "down");
-export const moveSubsectionUp = (actorId: string | null, id: string) =>
-  moveStructureNode(actorId, "subsection", id, "up");
-export const moveSubsectionDown = (actorId: string | null, id: string) =>
-  moveStructureNode(actorId, "subsection", id, "down");
-export const moveUnitUp = (actorId: string | null, id: string) =>
-  moveStructureNode(actorId, "unit", id, "up");
-export const moveUnitDown = (actorId: string | null, id: string) =>
-  moveStructureNode(actorId, "unit", id, "down");
+// Named helpers the specification asks for by name. Each threads the route Credential so the
+// context gate applies whichever entry point a caller uses.
+export const moveSectionUp = (actorId: string | null, credentialId: string, id: string) =>
+  moveStructureNode(actorId, credentialId, "section", id, "up");
+export const moveSectionDown = (actorId: string | null, credentialId: string, id: string) =>
+  moveStructureNode(actorId, credentialId, "section", id, "down");
+export const moveSubsectionUp = (actorId: string | null, credentialId: string, id: string) =>
+  moveStructureNode(actorId, credentialId, "subsection", id, "up");
+export const moveSubsectionDown = (actorId: string | null, credentialId: string, id: string) =>
+  moveStructureNode(actorId, credentialId, "subsection", id, "down");
+export const moveUnitUp = (actorId: string | null, credentialId: string, id: string) =>
+  moveStructureNode(actorId, credentialId, "unit", id, "up");
+export const moveUnitDown = (actorId: string | null, credentialId: string, id: string) =>
+  moveStructureNode(actorId, credentialId, "unit", id, "down");
 
+// For a Section reorder the parent IS the Credential; for deeper levels the caller passes the
+// owning Credential alongside the direct parent.
 export const reorderSections = (actorId: string | null, credentialId: string, ids: string[]) =>
-  reorderChildren(actorId, credentialId, "section", ids);
-export const reorderSubsections = (actorId: string | null, sectionId: string, ids: string[]) =>
-  reorderChildren(actorId, sectionId, "subsection", ids);
-export const reorderUnits = (actorId: string | null, subsectionId: string, ids: string[]) =>
-  reorderChildren(actorId, subsectionId, "unit", ids);
+  reorderChildren(actorId, credentialId, credentialId, "section", ids);
+export const reorderSubsections = (
+  actorId: string | null,
+  credentialId: string,
+  sectionId: string,
+  ids: string[],
+) => reorderChildren(actorId, credentialId, sectionId, "subsection", ids);
+export const reorderUnits = (
+  actorId: string | null,
+  credentialId: string,
+  subsectionId: string,
+  ids: string[],
+) => reorderChildren(actorId, credentialId, subsectionId, "unit", ids);

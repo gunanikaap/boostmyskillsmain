@@ -118,12 +118,16 @@ export async function performCreateStructureNode(
     return { redirectTo: `${base}?${failureQuery("invalid_input")}` };
   }
 
+  // The route Credential is authoritative. For a Section the parent IS that Credential (the
+  // form's parentId is deliberately ignored — it was the D7-CX-001 hole); for a Subsection or
+  // Unit the parentId is the target Section/Subsection, which the service re-checks belongs
+  // to `credentialId` before writing.
   const result =
     nodeType === "section"
-      ? await createSection(admin.id, parentId, { title: str(formData, "title") })
+      ? await createSection(admin.id, credentialId, { title: str(formData, "title") })
       : nodeType === "subsection"
-        ? await createSubsection(admin.id, parentId, { title: str(formData, "title") })
-        : await createUnit(admin.id, parentId, readUnitInput(formData));
+        ? await createSubsection(admin.id, credentialId, parentId, { title: str(formData, "title") })
+        : await createUnit(admin.id, credentialId, parentId, readUnitInput(formData));
 
   if (!result.ok) {
     return { redirectTo: `${base}?${failureQuery(result.code, result.fieldErrors)}` };
@@ -153,10 +157,10 @@ export async function performUpdateStructureNode(
 
   const result =
     nodeType === "section"
-      ? await updateSection(admin.id, id, { title: str(formData, "title") })
+      ? await updateSection(admin.id, credentialId, id, { title: str(formData, "title") })
       : nodeType === "subsection"
-        ? await updateSubsection(admin.id, id, { title: str(formData, "title") })
-        : await updateUnit(admin.id, id, readUnitInput(formData));
+        ? await updateSubsection(admin.id, credentialId, id, { title: str(formData, "title") })
+        : await updateUnit(admin.id, credentialId, id, readUnitInput(formData));
 
   if (!result.ok) {
     return { redirectTo: `${base}?${failureQuery(result.code, result.fieldErrors)}` };
@@ -185,7 +189,7 @@ export async function performMoveStructureNode(
     return { redirectTo: `${base}?${failureQuery("invalid_input")}` };
   }
 
-  const result = await moveStructureNode(admin.id, nodeType as StructureNodeType, id, direction);
+  const result = await moveStructureNode(admin.id, credentialId, nodeType as StructureNodeType, id, direction);
   if (!result.ok) {
     return { redirectTo: `${base}?${failureQuery(result.code, result.fieldErrors)}` };
   }
@@ -211,7 +215,7 @@ export async function performArchiveStructureNode(
     return { redirectTo: `${base}?${failureQuery("invalid_input")}` };
   }
 
-  const result = await archiveStructureNode(admin.id, nodeType, str(formData, "id"));
+  const result = await archiveStructureNode(admin.id, credentialId, nodeType, str(formData, "id"));
   if (!result.ok) {
     return { redirectTo: `${base}?${failureQuery(result.code, result.fieldErrors)}` };
   }
@@ -233,7 +237,7 @@ export async function performDeleteStructureNode(
     return { redirectTo: `${base}?${failureQuery("invalid_input")}` };
   }
 
-  const result = await deleteStructureNode(admin.id, nodeType, str(formData, "id"));
+  const result = await deleteStructureNode(admin.id, credentialId, nodeType, str(formData, "id"));
   if (!result.ok) {
     return { redirectTo: `${base}?${failureQuery(result.code, result.fieldErrors)}` };
   }

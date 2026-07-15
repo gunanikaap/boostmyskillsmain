@@ -1,5 +1,12 @@
 # Day 7 — Start Review (Native Builder, Publish Readiness, Maintenance Mode)
 
+> **SUPERSEDED BASELINE NOTE (2026-07-15):** this start review describes the ORIGINAL Day 7 session, which
+> branched from the sample-content lineage (`af5dbf0`/`1c7ff99`). Codex rejected that candidate (NO-GO,
+> D7-CX-002) precisely because those unreviewed sample-content commits were inside the release range. The
+> remediation branch `day7-native-builder-maintenance-remediation` is instead based directly on the reviewed
+> Day 6 tag `70939dc` with the sample-content commits excluded. See
+> `day7_completion_note.md` §9 for the authoritative remediation account.
+
 Read-only safety review completed **before** any repository file was modified.
 
 ---

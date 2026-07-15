@@ -511,11 +511,11 @@ async function main(): Promise<void> {
     const d7Section = await createSection(adminId, credential.id, { title: "Structure Section" });
     if (d7Section.ok) createdNodeIds.push(d7Section.value.id);
     const d7Sub = d7Section.ok
-      ? await createSubsection(adminId, d7Section.value.id, { title: "Structure Subsection" })
+      ? await createSubsection(adminId, credential.id, d7Section.value.id, { title: "Structure Subsection" })
       : null;
     if (d7Sub?.ok) createdNodeIds.push(d7Sub.value.id);
     const d7Unit = d7Sub?.ok
-      ? await createUnit(adminId, d7Sub.value.id, {
+      ? await createUnit(adminId, credential.id, d7Sub.value.id, {
           title: "Structure Reading",
           unitType: "reading",
           html: "<h2>Intro</h2><p>Reading content.</p>",
@@ -986,11 +986,11 @@ async function main(): Promise<void> {
     const stSection = await createSection(adminId, draftNode.id, { title: "State Section" });
     if (stSection.ok) createdNodeIds.push(stSection.value.id);
     const stSub = stSection.ok
-      ? await createSubsection(adminId, stSection.value.id, { title: "State Subsection" })
+      ? await createSubsection(adminId, draftNode.id, stSection.value.id, { title: "State Subsection" })
       : null;
     if (stSub?.ok) createdNodeIds.push(stSub.value.id);
     const stUnit = stSub?.ok
-      ? await createUnit(adminId, stSub.value.id, {
+      ? await createUnit(adminId, draftNode.id, stSub.value.id, {
           title: "State Reading",
           unitType: "reading",
           html: "<p>State probe content.</p>",
