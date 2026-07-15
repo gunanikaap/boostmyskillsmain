@@ -22,7 +22,7 @@ import { withTransaction, type Queryable } from "@/lib/db/tx";
 import { requireAdminActor } from "@/lib/admin/content/guard";
 import { recordAuditEvent, type AuditAction } from "@/lib/admin/content/audit";
 import { isUuid } from "@/lib/admin/content/validators";
-import { assertNodeInCredential, resolveOwningCredentialId } from "./context";
+import { assertCreateParentInCredential, assertExactNodePathInCredential } from "./context";
 import type { AdminResult } from "@/lib/admin/content/types";
 import type { MoveDirection, StructureNodeType } from "./types";
 import { PARENT_OF, validateParentChildPair } from "./validators";
@@ -122,10 +122,10 @@ export async function moveStructureNode(
   if (direction !== "up" && direction !== "down") return { ok: false, code: "invalid_input" };
 
   return withTransaction(async (tx) => {
-    // Route-context gate (Codex D7-CX-001): the node being moved must belong to the route
-    // Credential. Because the node is verified under the credential, so is its parent and
-    // every sibling it reorders against.
-    const context = await assertNodeInCredential(credentialId, nodeId, nodeType, tx);
+    // Route-context gate (D7-CX-001 / D7-RX-001): the node being moved must sit on the EXACT
+    // authored path under the route Credential. A malformed/multi-parent node fails closed, so
+    // it can never be reordered. Because the node is verified, so is its parent and siblings.
+    const context = await assertExactNodePathInCredential(credentialId, nodeId, nodeType, tx);
     if (!context.ok) return context;
 
     // The node's parent comes from the database, never from the form.
@@ -206,16 +206,14 @@ export async function reorderChildren(
   }
 
   return withTransaction(async (tx) => {
-    // Kind first (a wrong-kind parent is `invalid_link`), then ownership (Codex D7-CX-001):
-    // the parent must belong to the route Credential, or reordering is rejected as
-    // `not_found` before any position is written. Reordering B's Section list from A's
-    // context therefore fails, and because every sibling is a child of this validated
-    // parent, the whole reorder set is bound to the Credential too.
+    // 1. Kind first (a wrong-kind parent is `invalid_link`). 2. The parent must sit on the
+    //    EXACT authored path under the route Credential (foreign/malformed parent -> not_found).
+    //    Reordering B's Section list from A's context therefore fails before any position write.
     const kind = await assertParentKind(parentId, childType, tx);
     if (!kind.ok) return kind;
 
-    const owner = await resolveOwningCredentialId(parentId, tx);
-    if (owner !== credentialId) return { ok: false as const, code: "not_found" as const };
+    const parentContext = await assertCreateParentInCredential(credentialId, childType, parentId, tx);
+    if (!parentContext.ok) return parentContext;
 
     const siblings = await lockSiblings(parentId, childType, tx);
     const siblingIds = new Set(siblings.map((s) => s.child_id));
@@ -228,6 +226,14 @@ export async function reorderChildren(
         code: "invalid_input" as const,
         fieldErrors: { order: "The new order must list exactly the items of this parent, once each." },
       };
+    }
+
+    // Every reordered child must itself sit on the EXACT authored path (D7-RX-001): this
+    // rejects a sibling that carries a rogue SECOND structural parent even though it is a
+    // legitimate child of `parentId`. A valid path plus an extra rogue edge fails closed.
+    for (const id of orderedIds) {
+      const childContext = await assertExactNodePathInCredential(credentialId, id, childType, tx);
+      if (!childContext.ok) return childContext;
     }
 
     const byChildId = new Map(siblings.map((s) => [s.child_id, s]));

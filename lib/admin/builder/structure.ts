@@ -28,7 +28,7 @@ import {
   getParentProject,
 } from "@/lib/admin/content/nodes";
 import { isUuid } from "@/lib/admin/content/validators";
-import { assertNodeInCredential, resolveOwningCredentialId } from "./context";
+import { assertCreateParentInCredential, assertExactNodePathInCredential } from "./context";
 import { readUnitType } from "@/lib/player/unitContent";
 import type { AdminResult, PublicationStatus, Visibility } from "@/lib/admin/content/types";
 import type {
@@ -328,12 +328,13 @@ async function resolveParent(
  * Two server-side gates, both INSIDE the write transaction so neither can race the insert:
  *   1. `resolveParent` — the parent must be the right KIND (wrong kind is `invalid_link`),
  *      which is what forbids "a unit under a programme" or "a section under a unit".
- *   2. Ownership (Codex D7-CX-001) — the parent must belong to the Credential whose builder
- *      is acting. `resolveOwningCredentialId(parentId)` returns the parent's owning credential
- *      (itself when the parent IS the credential, i.e. Section creation), and it must equal
- *      `credentialId`. A parent under a DIFFERENT credential is `not_found`, revealing nothing
- *      about it. So an admin on Credential A's builder cannot create a Subsection/Unit under
- *      Credential B by posting B's parent id with A's context.
+ *   2. Exact-path ownership (D7-CX-001 / D7-RX-001) — `assertCreateParentInCredential` proves the
+ *      parent sits on the EXACT authored path under the route Credential (the Credential itself
+ *      for a Section; a Section on Credential -> Section for a Subsection; a Subsection on
+ *      Credential -> Section -> Subsection for a Unit). A foreign, orphaned, multiply-parented or
+ *      otherwise malformed parent is `not_found`, revealing nothing. So an admin on Credential
+ *      A's builder cannot create a Subsection/Unit under Credential B — or under a structurally
+ *      broken node — by posting a parent id with A's context.
  */
 async function createStructureNode(
   actorId: string | null,
@@ -350,11 +351,15 @@ async function createStructureNode(
 
   try {
     return await withTransaction(async (tx) => {
+      // 1. Parent must be the right KIND (wrong kind -> invalid_link, preserving the hierarchy
+      //    rejections). 2. Parent must sit on the EXACT authored path under the route Credential
+      //    (foreign or malformed parent -> not_found). Both inside the write transaction, so no
+      //    child/link is inserted under a foreign or structurally broken parent.
       const parent = await resolveParent(childType, parentId, tx);
       if (!parent.ok) return parent;
 
-      const owner = await resolveOwningCredentialId(parentId, tx);
-      if (owner !== credentialId) return { ok: false as const, code: "not_found" as const };
+      const context = await assertCreateParentInCredential(credentialId, childType, parentId, tx);
+      if (!context.ok) return context;
 
       const slug = await generateUniqueSlug(childType, title, {}, tx);
       const node = await insertStructureNode(childType, slug, title.trim(), metadata, tx);
@@ -445,9 +450,9 @@ async function updateStructureNode(
   if (!before) return { ok: false, code: "not_found" };
 
   return withTransaction(async (tx) => {
-    // Route-context gate (Codex D7-CX-001): the target node must belong to the Credential
-    // whose builder is acting. Runs in the same transaction as the write.
-    const context = await assertNodeInCredential(credentialId, id, nodeType, tx);
+    // Route-context gate (D7-CX-001 / D7-RX-001): the target must sit on the EXACT authored
+    // path under the route Credential. Runs in the same transaction as the write.
+    const context = await assertExactNodePathInCredential(credentialId, id, nodeType, tx);
     if (!context.ok) return context;
 
     // metadata is REPLACED for a unit (a payload edit must be able to remove a question,
@@ -593,8 +598,8 @@ export async function archiveStructureNode(
   if (!node) return { ok: false, code: "not_found" };
 
   return withTransaction(async (tx) => {
-    // Route-context gate (Codex D7-CX-001), inside the write transaction.
-    const context = await assertNodeInCredential(credentialId, id, nodeType, tx);
+    // Route-context gate (D7-CX-001 / D7-RX-001): exact authored path, inside the transaction.
+    const context = await assertExactNodePathInCredential(credentialId, id, nodeType, tx);
     if (!context.ok) return context;
 
     const rows = await tx.query<{ id: string }>(
@@ -641,6 +646,13 @@ export async function deleteStructureNode(
   const node = await getStructureNode(nodeType, id);
   if (!node) return { ok: false, code: "not_found" };
 
+  // D7-RX-002: the route-context/path gate runs BEFORE the learner-history preflight, so a
+  // foreign or malformed target fails closed as `not_found` and never leaks a `conflict` about
+  // another Credential's learner-history state. Only a target that genuinely belongs to this
+  // Credential can reach the (owned) history check below.
+  const context = await assertExactNodePathInCredential(credentialId, id, nodeType);
+  if (!context.ok) return context;
+
   const safety = await canDeleteStructureNode(id);
   if (!safety.deletable) {
     return {
@@ -654,10 +666,10 @@ export async function deleteStructureNode(
   }
 
   return withTransaction(async (tx) => {
-    // Route-context gate (Codex D7-CX-001): bind the target to the route Credential BEFORE
-    // any delete, inside the transaction, so a mismatch performs no soft-delete and no audit.
-    const context = await assertNodeInCredential(credentialId, id, nodeType, tx);
-    if (!context.ok) return context;
+    // Re-assert the exact path inside the transaction (authoritative, race-safe): a mismatch
+    // performs no soft-delete and no audit.
+    const txContext = await assertExactNodePathInCredential(credentialId, id, nodeType, tx);
+    if (!txContext.ok) return txContext;
 
     const ids = await descendantIds(id, tx);
     const parentId = node.parentId;

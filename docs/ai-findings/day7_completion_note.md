@@ -1,12 +1,17 @@
 # Day 7 — Completion Note (Native Builder, Publish Readiness, Certification Rule, Maintenance Mode)
 
-> **STATUS (2026-07-15): Codex returned NO-GO on the first candidate (`3a7c071`); this has been
-> remediated on a fresh branch. See [§9 Codex NO-GO remediation](#9-codex-no-go-remediation) for the
-> authoritative account. The current review target is branch
-> `day7-native-builder-maintenance-remediation` at its HEAD, based on the reviewed Day 6 baseline
-> `70939dc`. This candidate is NOT yet independently verified — a new Codex re-review is required before
-> any GO. Sections 1–8 below describe the original session; where they conflict with §9 (the baseline
-> lineage in §1, and the "no exploitable defects" line in §6), §9 is correct.**
+> **STATUS (2026-07-15): TWO Codex NO-GO rounds so far; a second remediation is in progress.**
+> Round 1 rejected the first candidate (`3a7c071`) — remediated on the Day 6 baseline (see §9).
+> Round 2 re-reviewed the first remediation (`a7af3b1`) and returned NO-GO again: D7-CX-001 was only
+> PARTIALLY resolved (the nearest-owning-Credential check did not enforce the EXACT authored path, so
+> malformed graph rows slipped through — new Medium **D7-RX-001**), plus a Low **D7-RX-002** (delete
+> leaked `conflict` for a foreign history-bearing unit) and an Informational **D7-RX-003**. **§10 (Second
+> Codex NO-GO remediation) is the authoritative account.** The current review target is branch
+> `day7-native-builder-maintenance-remediation-2` at its HEAD, based on the first remediation `a7af3b1`
+> (itself on the reviewed Day 6 baseline `70939dc`). This candidate is **NOT** independently verified —
+> a third Codex re-review is required before any GO, and no reviewed tag has been created. Where earlier
+> sections conflict with §10, §10 is correct — in particular, D7-CX-001 is only fully resolved as of §10
+> (exact-path validation), not §9.
 
 ## 1. Starting point and safety gate
 
@@ -264,7 +269,14 @@ Low/informational observations were also noted here at the time:
 - **Clean remediation baseline:** branch `day7-native-builder-maintenance-remediation`, based on the reviewed
   Day 6 tag `day6-admin-content-crud-publish-reviewed` (`70939dc707718d63802ded59afc27493ce2f92af`).
 
-### D7-CX-001 — HIGH — cross-Credential builder-action context bypass — FIXED
+### D7-CX-001 — HIGH — cross-Credential builder-action context bypass — PARTIALLY FIXED here; FULLY FIXED in §10
+> **Correction (round 2):** the fix below stops the *normal-tree* cross-Credential exploit, but the
+> `resolveOwningCredentialId` / `assertNodeInCredential` helpers proved only the *nearest* owning
+> Credential, not the exact authored path. Codex round 2 showed a malformed direct `credential -> unit`
+> edge (and a Section with two Credential parents) still passing. The full fix — exact kind-specific path
+> validation that fails closed on ambiguity — is in **§10 (D7-RX-001)**. Treat this D7-CX-001 subsection
+> as historical; the helpers it describes were replaced.
+
 - **Issue:** builder actions carried the route `credentialId` only for redirect/revalidate; the mutating
   services validated node kind but not that the target node (or a create's parent) belonged to that
   Credential. A POST from Credential A's builder naming a Credential B node mutated B's tree and redirected
@@ -358,3 +370,101 @@ Low/informational observations were also noted here at the time:
 - **Cleanup:** all builder/maintenance/context fixtures use random UUIDs and self-delete in `finally`; a DB
   sweep for leftover test titles returned 0. Dev listeners on ports 3000/3002 were stopped.
 - **A Codex re-review is still required.** This candidate is not claimed GO or independently verified.
+
+## 10. Second Codex NO-GO remediation — exact hierarchy paths
+
+### Verdict and provenance
+- **First remediation commit (re-reviewed):** `a7af3b13200663e292980aa50bc8de4ac5bec2d4`.
+- **First re-review verdict:** **NO-GO** (`Code Review Outputs/_adequacy_audit_codex/day7_codex_rereview.md`).
+- **Finding counts (round 2):** Critical 0, High 0, Medium 1 (D7-RX-001), Low 1 (D7-RX-002), Informational 1 (D7-RX-003).
+- **First remediation preserved** unchanged at archival branch `day7-codex-nogo-rereview-a7af3b1` and at
+  `day7-native-builder-maintenance-remediation`. Nothing amended/force-moved/deleted.
+- **Second remediation branch:** `day7-native-builder-maintenance-remediation-2`, based on `a7af3b1`
+  (not reconstructed from Day 6 again — D7-CX-002 clean history is preserved).
+
+### D7-RX-001 — MEDIUM — reachability was not path validity — FIXED
+- **Exact Codex reproduction:** a malformed direct `credential -> unit` `contains` edge returned
+  `assertResult.ok=true`, `updateResult.ok=true`, `archiveResult.ok=true`; a Section with two Credential
+  parents returned `multiParentAssertA.ok=true`.
+- **Root cause:** `resolveOwningCredentialId` walked `contains` upward and returned the nearest Credential
+  with `ORDER BY depth LIMIT 1`; `assertNodeInCredential` checked only target kind + owner equality. That
+  proves a Credential is *reachable above the node*, not that the node sits on the ONE exact authored path
+  Credential → Section → Subsection → Unit. It accepted shortcuts, wrong-kind intermediates, and multi-parent
+  ambiguity (silently picking one owner).
+- **Old reachability behaviour → new exact-path behaviour:** both flawed helpers were REMOVED and replaced in
+  `lib/admin/builder/context.ts` by:
+  - `assertExactNodePathInCredential(credentialId, nodeId, expectedKind, db)` — walks a FIXED kind sequence
+    (Section: `[credential]`; Subsection: `[section, credential]`; Unit: `[subsection, section, credential]`).
+    At every step the node must have **exactly one** distinct structural (`contains`) parent, of exactly the
+    required kind, up to the route Credential.
+  - `assertCreateParentInCredential(credentialId, childType, parentId, db)` — validates a create's proposed
+    parent by the same exact path (Section parent = the Credential itself; Subsection parent = a Section on
+    the exact path; Unit parent = a Subsection on the exact path).
+- **Structural cardinality / ambiguity rules:** exactly-one-parent-per-level. Zero parents (orphan) → fail;
+  two-or-more (multi-parent / rogue extra edge / second Credential path) → fail closed. **No** `LIMIT`/`MIN`/
+  `MAX`/`DISTINCT ON`/arbitrary ordering is ever used to disambiguate — `DISTINCT` only collapses accidental
+  duplicate edges, and the caller asserts the count so genuine multiple parents remain visible.
+- **Shortcut / wrong-kind / Programme / cycle rules:** a `credential -> unit` or `section -> unit` shortcut
+  fails (wrong parent kind at a step); a Programme (or any wrong kind) in the path fails; a cycle cannot hang
+  because the walk is bounded to the fixed 3-step depth and requires the exact kind at each step, so it simply
+  never yields a valid path. Every failure is `not_found`, revealing nothing about another Credential.
+- **Transaction placement:** the exact-path check runs INSIDE each mutation's `withTransaction`, using the
+  transaction client, so a mismatch performs no node/link/reorder write and no audit row. For delete it also
+  runs as a pre-flight (see D7-RX-002) and is re-asserted inside the transaction.
+- **Operations covered:** Section/Subsection/Unit create (parent path), update, archive, delete, move-up/down,
+  and explicit reorder (parent path PLUS each reordered child's exact path, so a sibling carrying a rogue
+  second parent is rejected rather than silently reordered). Certification-rule + publish-readiness operate on
+  the Credential id directly.
+- **Read/publish paths (brief §11):** the learner player, the admin builder tree (`listCredentialStructure`),
+  and publish readiness all already walk TOP-DOWN from the one Credential with kind + `contains` filters, so a
+  malformed edge elsewhere is never traversed and cannot leak cross-Credential content — this stricter
+  authoritative read is preserved unchanged. Publish readiness additionally gained a one-query multi-parent
+  guard: any active node in the Credential's tree with more than one structural parent blocks publication, and
+  the publish action refuses it. (`collectStructureReadiness` in `lib/admin/builder/publishReadiness.ts`.)
+
+### D7-RX-002 — LOW — cross-context delete leaked `conflict` — FIXED
+- **Root cause:** `deleteStructureNode` ran the learner-history preflight (`canDeleteStructureNode`) BEFORE the
+  ownership/context gate, so deleting a foreign history-bearing unit returned `conflict` (leaking that the
+  foreign target has learner history) instead of `not_found`.
+- **Fix:** the exact-path context gate now runs FIRST (before the preflight), and again inside the transaction.
+  A foreign/malformed target is `not_found`; only a genuinely owned target reaches the `conflict` history
+  check. Covered by malformed test 28/28e (foreign history-bearing unit → `not_found`; owned history-bearing
+  unit → `conflict`).
+
+### D7-RX-003 — INFORMATIONAL — `credentialId` via FormData — DOCUMENTED
+- The builder `credentialId` context is still supplied through the form (`BuilderForms.tsx` hidden field), read
+  by the framework-free action logic, not bound as a server-only route argument in the `"use server"` wrapper.
+  This is an operational-design limitation, **not** a vulnerability: the server-side exact-path validation is
+  load-bearing and rejects any mismatched/forged context regardless of what the form claims, and admin
+  authorization is global. We keep the service-side validation as the authority and do not imply the route
+  parameter itself is server-bound at the action boundary. A future hardening (binding the route id as a
+  server-action argument) is noted but not required for this scope.
+
+### Malformed-graph tests added
+- **New** `tests/integration/builder-context-malformed.itest.mts` — **58 checks**, constructing malformed graphs
+  DIRECTLY via parameterized SQL (production services refuse to create them) and asserting every production
+  service rejects them, with independent raw-row assertions (not by calling the implementation helper as its
+  own oracle):
+  - Positive controls (valid Section/Subsection/Unit paths accepted; a valid update applies).
+  - Direct `credential->subsection`, `credential->unit` (the exact reproduction), `section->unit` shortcuts.
+  - Section with two Credential parents; Subsection with two Section parents; Unit with two Subsection parents.
+  - Valid full path + rogue `credential->unit` shortcut; valid path + second Credential path.
+  - Wrong-kind node in the Section/Subsection position; wrong-kind target; Programme in the path.
+  - Orphan Section/Subsection/Unit; cyclic graph (no hang); nonexistent UUID; malformed UUID.
+  - Create Subsection/Unit under a malformed/multi-owned parent.
+  - Every mutation kind (update/archive/delete/move-up/move-down/reorder) through a malformed path.
+  - D7-RX-002: foreign-context delete of a history-bearing Unit → `not_found`; owned-context → `conflict`.
+  - Publish readiness reports the ambiguous structure; the publish action rejects it; credential stays draft.
+  - No-side-effect: no audit event beyond the one positive control; titles/state/links unchanged.
+- Registered as `itest:builder-context-malformed` and inserted into `verify:all` (after `itest:builder-context`).
+- Also kept: the 41 `builder-context` checks and the 99 `builder` checks (both still pass with the stricter gate).
+
+### Verification (this remediation)
+- Focused: `itest:builder-context-malformed` 58 PASS; `itest:builder-context` 41 PASS; `itest:builder` 99 PASS;
+  `itest:admin-content` 217 PASS.
+- `typecheck` exit 0; `lint` exit 0; `build` exit 0.
+- `verify:all` exit 0 (no escalation on this machine). The `.local-storage/__test__` EPERM that Codex hit is a
+  sandbox filesystem limitation, not an application defect; ordinary `verify:all` passes here.
+- Development HTTP: see §10 runtime results below.
+- Maintenance disabled after tests; malformed fixtures self-clean in `finally`; no orphan nodes/links.
+- **A third Codex re-review is required.** No reviewed tag has been created; this candidate is not claimed GO.
