@@ -10,6 +10,7 @@
 
 import { query } from "@/lib/db/pool";
 import { VISIBLE_CTE } from "@/lib/content/visibility";
+import { getAmbiguousNodeIds } from "@/lib/content/hierarchyIntegrity";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import { getCredentialProgress } from "@/lib/progress/progress";
 import { readUnitType } from "./unitContent";
@@ -53,9 +54,20 @@ interface ChildRow {
   metadata: unknown;
 }
 
-/** Effectively-visible children of `parentId` of `childType`, ordered by link position. */
+/**
+ * Effectively-visible children of `parentId` of `childType`, ordered by link position, with
+ * AMBIGUOUS (multiply-parented) children removed.
+ *
+ * The kind-filtered top-down walk already ignores wrong-kind rogue edges (a direct
+ * `Credential -> Unit` never appears when we ask for sections under the credential). The one
+ * malformed case that CAN surface here is a node that is on a valid top-down path but ALSO has a
+ * second structural parent — e.g. a Unit shared by two Subsections, or a Unit with two complete
+ * Credential paths. Such a node is not uniquely owned, so it must not be presented as part of
+ * this credential's tree (D7-RR2-001). Dropping it also prunes its subtree, since the walk never
+ * descends into an excluded parent.
+ */
 async function visibleChildren(parentId: string, childType: string): Promise<ChildRow[]> {
-  return query<ChildRow>(
+  const rows = await query<ChildRow>(
     `${VISIBLE_CTE}
      SELECT child.id, child.title, child.metadata
        FROM content_links cl
@@ -67,6 +79,9 @@ async function visibleChildren(parentId: string, childType: string): Promise<Chi
       ORDER BY cl.position, child.title`,
     [parentId, childType],
   );
+  if (rows.length === 0) return rows;
+  const ambiguous = await getAmbiguousNodeIds(rows.map((r) => r.id));
+  return ambiguous.size === 0 ? rows : rows.filter((r) => !ambiguous.has(r.id));
 }
 
 /**

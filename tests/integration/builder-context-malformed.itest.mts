@@ -256,6 +256,11 @@ async function main(): Promise<void> {
     // The bounded fixed-depth walk cannot recurse; the test simply completing proves no hang.
     check("19. a cyclic structural graph is rejected without hanging", nf(await assertExactNodePathInCredential(credL, cycB, "subsection")));
     check("19b. a node inside the cycle is also rejected", nf(await assertExactNodePathInCredential(credL, cycA, "section")));
+    // Remove the cycle edge immediately. The bounded exact-path walk above is cycle-safe, but the
+    // Day 1 global VISIBLE_CTE (used elsewhere) has no cycle guard, so a cyclic edge left behind by
+    // a killed run would hang every catalogue/player read against the shared dev DB. Tear it down
+    // as soon as it has served its purpose.
+    await query(`DELETE FROM content_links WHERE parent_id = $1 AND child_id = $2 AND relation = 'contains'`, [cycB, cycA]);
 
     // 20. Nonexistent but well-formed UUID
     check("20. a well-formed nonexistent UUID is safely rejected", nf(await assertExactNodePathInCredential(credV, randomUUID(), "section")));

@@ -13,11 +13,8 @@
 
 import { query } from "@/lib/db/pool";
 import type { Queryable } from "@/lib/db/tx";
-import {
-  getCredentialAncestorId,
-  isNodeEffectivelyVisible,
-  VISIBLE_CTE,
-} from "@/lib/content/visibility";
+import { isNodeEffectivelyVisible, VISIBLE_CTE } from "@/lib/content/visibility";
+import { assertExactUnitPathInCredential } from "@/lib/content/hierarchyIntegrity";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import {
   readMcqContent,
@@ -115,15 +112,20 @@ export async function getUnitForLearner(
 
   if (!(await isNodeEffectivelyVisible(unitId, db))) return { ok: false, code: "not_visible" };
 
-  const credentialId = await getCredentialAncestorId(unitId, db);
-  if (!credentialId) return { ok: false, code: "no_credential" };
-
-  // The unit must belong to the credential named in the route (not merely to
-  // SOME credential the learner is enrolled in).
+  // The route credential is authoritative (resolved from the slug, server-side).
   const requestedCredentialId = await resolveVisibleCredentialIdBySlug(credentialSlug, db);
-  if (!requestedCredentialId || requestedCredentialId !== credentialId) {
-    return { ok: false, code: "credential_mismatch" };
-  }
+  if (!requestedCredentialId) return { ok: false, code: "credential_mismatch" };
+
+  // D7-RR2-001: the unit must sit on the EXACT authored path
+  // Credential -> Section -> Subsection -> Unit under the route credential — NOT merely be
+  // reachable via some `contains` edge. This replaces the old nearest-ancestor resolution
+  // (`getCredentialAncestorId`, ORDER BY depth LIMIT 1), which accepted a direct
+  // `Credential -> Unit` shortcut and was nondeterministic for a two-full-path unit. A
+  // shortcut, wrong-kind intermediate, orphan, multi-parent/ambiguous unit, or foreign
+  // credential all fail closed here — before any content is resolved or returned.
+  const path = await assertExactUnitPathInCredential(requestedCredentialId, unitId, db);
+  if (!path.ok) return { ok: false, code: "credential_mismatch" };
+  const credentialId = requestedCredentialId;
 
   if (!(await isUserEnrolledInCredential(userId, credentialId, db))) {
     return { ok: false, code: "not_enrolled" };

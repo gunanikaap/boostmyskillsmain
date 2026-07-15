@@ -1,17 +1,17 @@
 # Day 7 — Completion Note (Native Builder, Publish Readiness, Certification Rule, Maintenance Mode)
 
-> **STATUS (2026-07-15): TWO Codex NO-GO rounds so far; a second remediation is in progress.**
-> Round 1 rejected the first candidate (`3a7c071`) — remediated on the Day 6 baseline (see §9).
-> Round 2 re-reviewed the first remediation (`a7af3b1`) and returned NO-GO again: D7-CX-001 was only
-> PARTIALLY resolved (the nearest-owning-Credential check did not enforce the EXACT authored path, so
-> malformed graph rows slipped through — new Medium **D7-RX-001**), plus a Low **D7-RX-002** (delete
-> leaked `conflict` for a foreign history-bearing unit) and an Informational **D7-RX-003**. **§10 (Second
-> Codex NO-GO remediation) is the authoritative account.** The current review target is branch
-> `day7-native-builder-maintenance-remediation-2` at its HEAD, based on the first remediation `a7af3b1`
-> (itself on the reviewed Day 6 baseline `70939dc`). This candidate is **NOT** independently verified —
-> a third Codex re-review is required before any GO, and no reviewed tag has been created. Where earlier
-> sections conflict with §10, §10 is correct — in particular, D7-CX-001 is only fully resolved as of §10
-> (exact-path validation), not §9.
+> **STATUS (2026-07-15): THREE Codex NO-GO rounds so far; a third remediation is in progress.**
+> Round 1 rejected the first candidate (`3a7c071`) — remediated on the Day 6 baseline (§9). Round 2
+> rejected the first remediation (`a7af3b1`): the nearest-owner check did not enforce the EXACT authored
+> path — new Medium **D7-RX-001** (§10). Round 3 rejected the second remediation (`5e332ef`): mutations
+> were exact-path safe, but publish readiness and learner DIRECT unit reads still used weaker authorities,
+> so an active `Credential → Unit` shortcut published and was directly readable — new Medium
+> **D7-RR2-001**. **§11 (Third Codex NO-GO remediation) is the authoritative account.** The current review
+> target is branch `day7-native-builder-maintenance-remediation-3` at its HEAD, based on the second
+> remediation `5e332ef` (on `a7af3b1` on the reviewed Day 6 baseline `70939dc`). This candidate is **NOT**
+> independently verified — a fourth Codex re-review is required before any GO, and no reviewed tag exists.
+> Where earlier sections conflict with §11, §11 is correct: D7-CX-001 / the full exact-path invariant is
+> only complete across writes AND reads as of §11.
 
 ## 1. Starting point and safety gate
 
@@ -468,3 +468,177 @@ Low/informational observations were also noted here at the time:
 - Development HTTP: see §10 runtime results below.
 - Maintenance disabled after tests; malformed fixtures self-clean in `finally`; no orphan nodes/links.
 - **A third Codex re-review is required.** No reviewed tag has been created; this candidate is not claimed GO.
+
+## 11. Third Codex NO-GO remediation — publish and learner hierarchy authority
+
+### Verdict and provenance
+- **Second remediation commit (re-reviewed):** `5e332efaf568fcee7ce4c37bf61b84c515794714`.
+- **Round-3 verdict:** **NO-GO** (`Code Review Outputs/_adequacy_audit_codex/day7_codex_rereview_round2.md`).
+- **Counts:** Critical 0, High 0, Medium 1 (D7-RR2-001), Low 0, Informational 3 (D7-CX-004, D7-RX-003, D7-CX-003 env-inconclusive).
+- **Second remediation preserved** unchanged at archival branch `day7-codex-nogo-rereview2-5e332ef` and at
+  `day7-native-builder-maintenance-remediation-2`. Nothing amended/force-moved/deleted.
+- **Third remediation branch:** `day7-native-builder-maintenance-remediation-3`, based on `5e332ef` (D7-CX-002
+  clean history preserved; not reconstructed from Day 6).
+
+### D7-RR2-001 — MEDIUM — publish/read paths accept an active `Credential → Unit` shortcut — FIXED
+- **Exact Codex reproduction (a Credential with a valid tree AND an active direct `Credential → rogue Unit`
+  edge):**
+  - readiness result before fix: `ok: true`;
+  - actual publish result before fix: `ok` (published successfully);
+  - direct learner result before fix: an enrolled learner could read the rogue Unit by id (`ok`), even though
+    it did not appear in the kind-filtered player tree.
+- **Root cause — two weaker authorities beside the strong mutation one:**
+  1. `collectStructureReadiness` only ever VISITED expected child kinds (Credential→section, Section→subsection,
+     Subsection→unit) and its ambiguity guard only checked the nodes that walk collected, so a rogue
+     wrong-kind direct child was never seen.
+  2. `getUnitForLearner` and `submitMcqAttempt` resolved the NEAREST credential ancestor
+     (`getCredentialAncestorId`, `ORDER BY depth LIMIT 1`), which returns the route credential at depth 1 for a
+     direct edge and is nondeterministic for a two-full-path unit. Certificate eligibility used the generic
+     descendant walk `getEligibleUnitIdsUnder`, and `markUnitProgress` used the same nearest-ancestor helper.
+
+### Canonical shared hierarchy authority
+New server-only module **`lib/content/hierarchyIntegrity.ts`** — the ONE exact-path authority reused by every
+consumer (no duplicated SQL, no divergent ownership rules):
+- `classifyExactNodePath(credentialId, nodeId, kind)` → precise reason; and the assert wrappers
+  `assertExactNodePathInCredential` / `assertExactUnitPathInCredential` (collapse any failure to safe
+  `not_found`), `assertCreateParentInCredential`, `unitHasExactPathInCredential`,
+  `resolveExactUnitCredentialId` (unique owner or null — never a nearest-owner pick),
+  `inspectCredentialHierarchyIntegrity` (whole-subtree report), `getAmbiguousNodeIds`.
+- **Structural edge rules:** the only valid active authored edges are Credential→Section, Section→Subsection,
+  Subsection→Unit. Any other active edge below a Credential (Credential→Unit/Subsection/Programme/Credential,
+  Section→Unit/Section, Subsection→Subsection/…, Unit→anything, Programme-in-path, wrong/unknown kind) is a
+  violation.
+- **Parent-cardinality:** every Section/Subsection/Unit must have EXACTLY ONE structural parent of the
+  expected kind; zero (orphan) or ≥2 (ambiguous / rogue extra edge / second full path / one valid + one wrong)
+  fail closed.
+- **Ambiguity:** never resolved by `LIMIT`/`MIN`/`MAX`/`DISTINCT ON`/ordering/nearest-owner. Ambiguity → fail.
+- **Cycle handling:** the per-node walk is bounded to the fixed authored depth; the subtree enumeration in
+  `inspectCredentialHierarchyIntegrity` uses a path-array `NOT = ANY(path)` guard and a depth cap, so it
+  terminates deterministically and flags a cycle/over-deep path rather than hanging.
+- **Duplicate links:** `content_links_edge_uidx (parent_id, child_id, relation)` already prevents duplicate
+  identical structural edges (cited from `db/migrations/001_core_schema.sql`); no migration added.
+- **SQL parameterization:** every query is `$1/$2…`-parameterized; explicit `db` client so callers run inside
+  their own transaction; no client/browser imports; never returns server-held MCQ answer data.
+- **Callers:** `lib/admin/builder/context.ts` (re-exports for builder mutations), `publishReadiness.ts`,
+  `player/getUnitForLearner.ts`, `player/mcq.ts`, `player/playerData.ts`, `progress/progress.ts`,
+  `certificates/eligibility.ts`.
+
+### Publish fix
+- `collectStructureReadiness` now calls `inspectCredentialHierarchyIntegrity`, which walks EVERY active
+  `contains` descendant regardless of kind and validates each via the exact-path oracle. It detects and
+  reports (structured reasons: `invalid_parent_child`, `ambiguous_parent`, `orphan`, `wrong_kind`,
+  `wrong_kind_in_hierarchy`, `foreign_credential`, `structural_cycle`) direct `Credential→Unit`,
+  `Credential→Subsection`, `Section→Unit`, valid-path+shortcut, wrong-kind extra parent, two-full-path,
+  ambiguous multi-parent, Programme-in-path, and cycles.
+- The ACTUAL publish boundary is unchanged in wiring — `publishNode()` → `readinessFor()` →
+  `collectStructureReadiness()` — so the stronger check gates the real publish action atomically: a rogue edge
+  → `not_publishable`, credential status unchanged, no learner-visibility change, no success audit. A complete
+  valid credential still publishes.
+
+### Learner read fix
+- `getUnitForLearner` resolves the route credential from the slug (server-side) and then requires
+  `assertExactUnitPathInCredential(routeCredential, unitId)` — the EXACT Credential→Section→Subsection→Unit
+  path — replacing the nearest-ancestor comparison. A shortcut, wrong-kind intermediate, orphan, ambiguous /
+  two-full-path unit, or foreign credential fails as the existing safe `credential_mismatch`, before any
+  content (Reading body / Video ref / MCQ payload) is resolved.
+- **Player tree:** `getCredentialPlayer`'s `visibleChildren` now drops any child returned by the top-down walk
+  that is multiply-parented (`getAmbiguousNodeIds`), so a two-full-path / shared unit is excluded from a
+  credential's tree and its subtree is pruned. Direct access to such a unit still fails independently.
+- **Multiple full paths:** a unit with complete paths under Credential A and B has two Subsection parents, so
+  the exact-path oracle rejects it for both — mutation, direct read, mark-complete, MCQ submit, publish
+  readiness, player tree, and certificate counting all fail closed for both credentials; the caller's supplied
+  Credential id can never select one arm.
+
+### Learner mutation fix
+- **mark-complete:** `markReadingOrVideoComplete`/`markUnitOpened` route through the fixed `getUnitForLearner`;
+  and `markUnitProgress` itself now resolves the unit's UNIQUE owning credential via
+  `resolveExactUnitCredentialId` (null on malformed/ambiguous → `not_enrolled`), so even a direct service call
+  cannot write progress for a malformed unit.
+- **MCQ submission:** `submitMcqAttempt` performs the exact-path assertion inside its transaction before any
+  attempt/progress write; a rogue/ambiguous unit → `credential_mismatch`, no attempt row, no progress row.
+- **Certificate eligibility:** `getRequiredMcqUnitIds` now filters the generic descendant units to those with
+  an exact path to the credential (`unitHasExactPathInCredential`), so a rogue or ambiguously-owned MCQ unit is
+  never counted as a requirement, never counted under two credentials, and never earns a certificate. The Day 5
+  credential-scoped attempt predicate remains as defence in depth. Issued-certificate snapshots are not
+  mutated.
+
+### Player malformed-graph policy (documented)
+Chosen policy: **per-node exclusion**, not whole-credential blackout — a top-down node is presented only if it
+proves an exact unique path (ambiguous nodes are pruned). Valid content stays available; malformed/ambiguous
+content is never presented and never directly readable; publish readiness still fails so such a credential
+cannot be newly published. This safely handles already-published malformed data the corrected admin UI can no
+longer create.
+
+### Active / archive semantics
+`inspectCredentialHierarchyIntegrity` considers only `published + visible` (active) nodes/edges, matching the
+readiness "active" rule. An ACTIVE malformed edge blocks publication (the Codex fixture). Archiving the rogue
+units makes them inactive, so integrity passes again — but an archived malformed Unit remains
+learner-inaccessible (visibility gate + exact-path gate). Restoring it to active blocks publication again.
+Covered by tests 46–49.
+
+### New test suite
+- **New** `tests/integration/builder-publish-read-path.itest.mts` (`itest:builder-publish-read-path`), added to
+  `verify:all`. Builds malformed graphs with parameterized SQL and drives the REAL services + the publish
+  action, with independent raw-row assertions (parent counts, node kinds, before/after titles/state, audit
+  counts, progress/attempt counts). Covers: valid controls (readiness/publish/read/mark-complete/MCQ);
+  direct `Credential→Unit` (readiness fail, publish fail atomic, no audit, direct read/mark-complete/MCQ fail,
+  no progress/attempt); valid-path+shortcut; wrong-kind extra Section/Programme parent; direct
+  `Credential→Subsection`, `Section→Unit`, Programme-in-path, cycle; ambiguous two-full-path (both credentials
+  fail readiness, both direct reads fail, no cross-credential progress/attempt); player tree exclusion of an
+  ambiguous unit; publish ACTION boundary (`performPublishState`) and direct `publishNode`; active-vs-archived
+  semantics; and no-side-effect assertions.
+- **Certificates suite updated (compatibility):** the D5-CX-001 fixture's "shared unit" is now recognised as
+  malformed (a `Credential→Unit` shortcut plus a `Section→Unit` shortcut). Its section was rewritten to assert
+  the new, STRONGER fail-closed behaviour (the shared unit is rejected at submit and excluded from both
+  credentials' eligibility) instead of the old nearest-ancestor scoped-attempt behaviour. This strengthens,
+  not weakens, the D5-CX-001 guarantee.
+
+### Informational dispositions
+- **D7-CX-004** (rejected branch/tag share a name): unchanged and preserved; the active candidate ref
+  (`day7-native-builder-maintenance-remediation-3`) is unambiguous; explicit refs used throughout.
+- **D7-RX-003** (`credentialId` via FormData): server-side exact-path validation is load-bearing and rejects
+  any forged context; documented, no code change required.
+- **D7-CX-003** (dev HTTP env-inconclusive in Codex's sandbox): re-exercised here (see below).
+
+### Verification (this remediation, on `day7-native-builder-maintenance-remediation-3`)
+- **Focused:** `itest:builder-publish-read-path` **52 PASS** (valid controls; direct `Credential→Unit` readiness
+  fail + atomic publish rejection + no audit + direct read/mark-complete/MCQ fail + no progress/attempt;
+  valid-path+shortcut; wrong-kind extra Section/Programme parent; direct `Credential→Subsection`,
+  `Section→Unit`, Programme-in-path, cycle; ambiguous two-full-path for both credentials; player-tree
+  exclusion; publish ACTION boundary + direct `publishNode`; active-vs-archived; no-side-effects).
+  `itest:builder-context-malformed` 58 PASS; `itest:builder-context` 41 PASS; `itest:builder` 99 PASS;
+  `itest:admin-content` 217 PASS; `itest:certificates` 163 PASS (updated D5-CX-001); `itest:player` 20,
+  `itest:mcq` 23, `itest:binding` 16, `itest:progress` 21 PASS.
+- **`verify:all` exit 0 (ORDINARY, no escalation on this machine).** The `.local-storage/__test__` EPERM Codex
+  hits is a sandbox filesystem restriction, not an application defect; ordinary `verify:all` passes here.
+- `typecheck` exit 0; `lint` exit 0; `build` exit 0.
+- **Development HTTP (port 3097):** `/local-auth` 200; admin builder 200; anonymous/learner builder → 307
+  `/forbidden`. **The exact defect reproduction:** a PUBLISHED credential with an injected direct
+  `Credential→rogue Unit` — the valid unit renders (200, valid body) but the rogue unit's real learner route
+  redirects the learner to a valid unit and **never returns the rogue body**; readiness returns `ok:false` and
+  the publish action returns `not_publishable`. Maintenance ON → learner `/courses` 307 `/maintenance`, `/`
+  200, static asset 200, `/admin/settings` 200, `/local-auth` 200; `/maintenance` shows the required copy;
+  maintenance OFF → `/courses` recovers to 200. Maintenance left **disabled**; dev listener stopped; fixture
+  removed.
+- **Cleanup:** no leftover test nodes; **0 cyclic `contains` edges**; seeded users intact; maintenance
+  disabled. (Mid-session note: killed prior-run fixtures had left cyclic `content_links`, which hang the Day 1
+  global `VISIBLE_CTE`; the DB was purged and re-seeded, and both malformed suites now tear down their cycle
+  edge immediately after asserting so a future kill cannot poison the shared dev DB.)
+
+### Known limitation (documented, not introduced by this change)
+The Day 1 `VISIBLE_CTE` ancestor authority has no cycle guard, so a cyclic `contains` graph would hang global
+visibility queries. Per the brief's instruction not to rewrite the Day 1 authority, it is left unchanged: the
+app never creates a cycle (the builder rejects it and publish readiness detects it via the BOUNDED integrity
+walk), so a cycle can only arise via direct DB writes, which is outside the app's threat model. All Day 7
+exact-path checks are bounded and cycle-safe.
+
+### Compatibility change (documented)
+`tests/integration/certificates.itest.mts` D5-CX-001 section was rewritten because its "shared unit" fixture is
+now recognised as malformed (a `Credential→Unit` plus a `Section→Unit` shortcut). The section asserts the new,
+STRONGER fail-closed behaviour (shared unit rejected at submit and excluded from both credentials' eligibility)
+instead of the old nearest-ancestor scoped-attempt behaviour. Certificate check count moved 174 → 163
+accordingly. No production certificate behaviour was weakened; the D5-CX-001 credential-scoping predicate
+remains as defence in depth.
+
+**A fourth Codex re-review is required.** No reviewed tag has been created; this candidate is not claimed GO or
+independently verified.

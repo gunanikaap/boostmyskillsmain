@@ -15,6 +15,7 @@
 import { query } from "@/lib/db/pool";
 import type { Queryable } from "@/lib/db/tx";
 import { isNodeEffectivelyVisible, getEligibleUnitIdsUnder } from "@/lib/content/visibility";
+import { unitHasExactPathInCredential } from "@/lib/content/hierarchyIntegrity";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import { readMcqContent, readUnitType } from "@/lib/player/unitContent";
 import { DEFAULT_PASS_MARK } from "@/lib/player/types";
@@ -94,11 +95,20 @@ async function getRequiredMcqUnitIds(credentialId: string, db: Queryable): Promi
     [visibleUnitIds],
   );
 
-  return rows
+  const mcqUnitIds = rows
     .filter((r) => readUnitType(r.metadata) === "mcq")
     .filter((r) => (readMcqContent(r.metadata)?.questions.length ?? 0) > 0)
-    .map((r) => r.id)
-    .sort(); // stable order -> deterministic rule snapshot
+    .map((r) => r.id);
+
+  // D7-RR2-001: `getEligibleUnitIdsUnder` is a generic `contains`-descendant walk, so it would
+  // also surface a rogue direct `Credential -> Unit` MCQ, or a unit shared by two credentials.
+  // Require the EXACT authored path to THIS credential, so a malformed/ambiguously-owned MCQ
+  // unit is never counted as a requirement (nor counted under two credentials at once).
+  const exact: string[] = [];
+  for (const id of mcqUnitIds) {
+    if (await unitHasExactPathInCredential(credentialId, id, db)) exact.push(id);
+  }
+  return exact.sort(); // stable order -> deterministic rule snapshot
 }
 
 /**

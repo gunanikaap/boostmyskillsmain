@@ -21,10 +21,10 @@ import type { Queryable } from "@/lib/db/tx";
 import {
   getNodeBasics,
   isNodeEffectivelyVisible,
-  getCredentialAncestorId,
   getEligibleUnitIdsUnder,
   getEligibleProgrammeCredentialIds,
 } from "@/lib/content/visibility";
+import { resolveExactUnitCredentialId } from "@/lib/content/hierarchyIntegrity";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import {
   isProgressStatus,
@@ -79,7 +79,12 @@ export async function markUnitProgress(
   if (node.node_type !== "unit") return { ok: false, code: "wrong_node_type" };
   if (!(await isNodeEffectivelyVisible(unitId, db))) return { ok: false, code: "not_visible" };
 
-  const credentialId = await getCredentialAncestorId(unitId, db);
+  // D7-RR2-001: resolve the unit's UNIQUE owning credential via the exact authored path (not
+  // the nearest ancestor). A rogue `Credential -> Unit`, a wrong-kind intermediate, or a unit
+  // with two Subsection parents (two full credential paths) yields null and fails closed, so
+  // progress can never be written for a malformed or ambiguously-owned unit — even on a direct
+  // service call that bypassed the player's own gate.
+  const credentialId = await resolveExactUnitCredentialId(unitId, db);
   if (!credentialId || !(await isUserEnrolledInCredential(userId, credentialId, db))) {
     return { ok: false, code: "not_enrolled" };
   }

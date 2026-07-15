@@ -18,6 +18,7 @@ import { checkPublishReadiness } from "@/lib/admin/content/validators";
 import type { AdminResult } from "@/lib/admin/content/types";
 import type { PublishReadinessReport, StructureNodeType, StructureReadinessError } from "./types";
 import { readCertificationRule, validateCertificationRule, validateStoredUnitMetadata } from "./validators";
+import { inspectCredentialHierarchyIntegrity } from "@/lib/content/hierarchyIntegrity";
 
 /**
  * "Active" = the state in which a node actually reaches learners once its ancestors do:
@@ -64,7 +65,6 @@ export async function collectStructureReadiness(
   db: Queryable = { query },
 ): Promise<StructureReadinessError[]> {
   const errors: StructureReadinessError[] = [];
-  const activeNodeIds: string[] = [];
 
   const sections = await activeChildren(credentialId, "section", db);
   if (sections.length === 0) {
@@ -78,7 +78,6 @@ export async function collectStructureReadiness(
   }
 
   for (const section of sections) {
-    activeNodeIds.push(section.id);
     const subsections = await activeChildren(section.id, "subsection", db);
     if (subsections.length === 0) {
       errors.push({
@@ -91,7 +90,6 @@ export async function collectStructureReadiness(
     }
 
     for (const subsection of subsections) {
-      activeNodeIds.push(subsection.id);
       const units = await activeChildren(subsection.id, "unit", db);
       if (units.length === 0) {
         errors.push({
@@ -104,7 +102,6 @@ export async function collectStructureReadiness(
       }
 
       for (const unit of units) {
-        activeNodeIds.push(unit.id);
         // Re-validate the payload as it stands in the DATABASE, not as it was posted.
         // A unit written by an older code path, a seed, or a direct SQL edit still cannot
         // ride into a published credential on the strength of having once been valid.
@@ -121,39 +118,35 @@ export async function collectStructureReadiness(
     }
   }
 
-  // Structural integrity (D7-RX-001 / brief §11): publishing must not proceed through an
-  // ambiguous graph. Any active node in this credential's tree that carries more than one
-  // structural (`contains`) parent is multiply-parented — the exact authored path is a strict
-  // one-parent-per-level chain — so it blocks publication. One query for the whole tree.
-  const ambiguous = await nodesWithMultipleStructuralParents(activeNodeIds, db);
-  for (const id of ambiguous) {
+  // FULL structural integrity (D7-RR2-001): the kind-filtered walk above validates the happy
+  // path, but it only ever VISITS section/subsection/unit children, so it cannot see an active
+  // wrong-kind edge such as a direct `Credential -> Unit` or `Section -> Unit`. The canonical
+  // authority walks EVERY active `contains` descendant regardless of kind and validates each
+  // against the exact authored path, so any rogue shortcut, wrong-kind intermediate,
+  // multiply-parented / ambiguous node, second full path, Programme-in-path, or cycle blocks
+  // publication. This is the same invariant the builder mutations and learner reads enforce.
+  const integrity = await inspectCredentialHierarchyIntegrity(credentialId, db);
+  const REASON_MESSAGE: Record<string, string> = {
+    invalid_parent_child: "has an invalid parent for its kind (only Credential→Section→Subsection→Unit is allowed)",
+    ambiguous_parent: "has more than one parent (an ambiguous structure)",
+    orphan: "is not attached to a valid parent",
+    wrong_kind: "is not a valid Section, Subsection or Unit here",
+    wrong_kind_in_hierarchy: "is a node type that may not appear inside a course (e.g. a Programme)",
+    foreign_credential: "belongs to a different Micro Credential",
+    structural_cycle: "is part of a cyclic or over-deep structure",
+    not_found: "could not be resolved on a valid authored path",
+    malformed_uuid: "has a malformed identifier",
+  };
+  for (const v of integrity.violations) {
     errors.push({
-      nodeId: id,
-      nodeType: "unit", // kind is not needed for the message; the id points the admin at it
+      nodeId: v.nodeId,
+      nodeType: (["section", "subsection", "unit"].includes(v.nodeType) ? v.nodeType : "unit") as StructureNodeType,
       title: "Structure",
-      message:
-        "A Section, Subsection or Unit in this course has more than one parent (an ambiguous structure). Fix it before publishing.",
+      message: `A ${v.nodeType} in this course ${REASON_MESSAGE[v.reason] ?? "has an invalid structure"}. Fix it before publishing.`,
     });
   }
 
   return errors;
-}
-
-/** Active-tree node ids that have more than one distinct `contains` parent. */
-async function nodesWithMultipleStructuralParents(
-  nodeIds: string[],
-  db: Queryable,
-): Promise<string[]> {
-  if (nodeIds.length === 0) return [];
-  const rows = await db.query<{ child_id: string }>(
-    `SELECT cl.child_id
-       FROM content_links cl
-      WHERE cl.child_id = ANY($1::uuid[]) AND cl.relation = 'contains'
-      GROUP BY cl.child_id
-     HAVING count(DISTINCT cl.parent_id) > 1`,
-    [nodeIds],
-  );
-  return rows.map((r) => r.child_id);
 }
 
 /**

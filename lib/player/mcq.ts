@@ -14,10 +14,8 @@
 
 import { query } from "@/lib/db/pool";
 import { withTransaction, type Queryable } from "@/lib/db/tx";
-import {
-  getCredentialAncestorId,
-  isNodeEffectivelyVisible,
-} from "@/lib/content/visibility";
+import { isNodeEffectivelyVisible } from "@/lib/content/visibility";
+import { assertExactUnitPathInCredential } from "@/lib/content/hierarchyIntegrity";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import { markUnitProgress } from "@/lib/progress/progress";
 import { issueCertificateIfEligible } from "@/lib/certificates/issue";
@@ -161,15 +159,15 @@ export async function submitMcqAttempt(
 
     if (!(await isNodeEffectivelyVisible(unitId, tx))) return { ok: false, code: "not_visible" as const };
 
-    const credentialId = await getCredentialAncestorId(unitId, tx);
-    if (!credentialId) return { ok: false, code: "no_credential" as const };
-
-    // The unit must belong to the credential named in the route (D4-CODEX-001).
-    // Reject BEFORE any attempt insert or progress write.
+    // The route credential is authoritative (resolved from the slug). The unit must sit on the
+    // EXACT authored path under it (D7-RR2-001) — not merely be reachable via some `contains`
+    // edge. This replaces the old nearest-ancestor resolution and rejects a direct
+    // `Credential -> Unit` shortcut or a two-full-path unit BEFORE any attempt/progress write.
     const requestedCredentialId = await resolveVisibleCredentialIdBySlug(credentialSlug, tx);
-    if (!requestedCredentialId || requestedCredentialId !== credentialId) {
-      return { ok: false, code: "credential_mismatch" as const };
-    }
+    if (!requestedCredentialId) return { ok: false, code: "credential_mismatch" as const };
+    const path = await assertExactUnitPathInCredential(requestedCredentialId, unitId, tx);
+    if (!path.ok) return { ok: false, code: "credential_mismatch" as const };
+    const credentialId = requestedCredentialId;
 
     if (!(await isUserEnrolledInCredential(userId, credentialId, tx))) {
       return { ok: false, code: "not_enrolled" as const };
