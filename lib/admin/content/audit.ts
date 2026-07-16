@@ -24,7 +24,10 @@ export type AuditEntityType =
   | "section"
   | "subsection"
   | "unit"
-  | "setting";
+  | "setting"
+  // Day 8 — OLX import (an import job has no content_nodes row, so a rejected/failed
+  // event carries a NULL entity_id, exactly like `setting`).
+  | "olx_import";
 
 export type AuditAction =
   | "project_created"
@@ -63,7 +66,11 @@ export type AuditAction =
   // Day 7 — certification rule + maintenance mode
   | "certification_rule_updated"
   | "maintenance_mode_enabled"
-  | "maintenance_mode_disabled";
+  | "maintenance_mode_disabled"
+  // Day 8 — OLX import lifecycle
+  | "olx_import_succeeded"
+  | "olx_import_rejected"
+  | "olx_import_failed";
 
 /** Values that are safe to persist in audit_events.diff. */
 export type AuditMetadata = Record<string, string | number | boolean | null | string[]>;

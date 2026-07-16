@@ -555,3 +555,55 @@
 .builder-mcq-option {
   display: block;
 }
+
+/* ---------------------------------------------------------------------------
+   Day 8 — OLX import + review (admin-only; additive to the Day 6/7 admin CSS)
+   --------------------------------------------------------------------------- */
+.olx-status {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.olx-status-succeeded { background: #052e16; color: #4ade80; }
+.olx-status-running,
+.olx-status-validating { background: #1e293b; color: #93c5fd; }
+.olx-status-rejected,
+.olx-status-failed { background: #3f1d1d; color: #fca5a5; }
+.olx-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0.75rem 0;
+}
+.olx-summary-grid .olx-metric {
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+}
+.olx-summary-grid .olx-metric b { display: block; font-size: 1.15rem; }
+.olx-summary-grid .olx-metric span { color: #94a3b8; font-size: 0.75rem; }
+.olx-warn {
+  border-left: 3px solid #b45309;
+  background: #1c1917;
+  padding: 0.4rem 0.7rem;
+  margin: 0.35rem 0;
+  font-size: 0.85rem;
+}
+.olx-note {
+  border: 1px solid #1e3a8a;
+  background: #0b1220;
+  border-radius: 8px;
+  padding: 0.6rem 0.85rem;
+  margin: 0.75rem 0;
+}
+.admin-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0;
+}
+.admin-dl dt { color: #94a3b8; font-size: 0.8rem; }
+.admin-dl dd { margin: 0; }
