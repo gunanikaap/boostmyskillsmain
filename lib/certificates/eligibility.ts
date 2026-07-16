@@ -15,7 +15,10 @@
 import { query } from "@/lib/db/pool";
 import type { Queryable } from "@/lib/db/tx";
 import { isNodeEffectivelyVisible, getEligibleUnitIdsUnder } from "@/lib/content/visibility";
-import { unitHasExactPathInCredential } from "@/lib/content/hierarchyIntegrity";
+import {
+  inspectCredentialHierarchyIntegrity,
+  unitHasExactPathInCredential,
+} from "@/lib/content/hierarchyIntegrity";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import { readMcqContent, readUnitType } from "@/lib/player/unitContent";
 import { DEFAULT_PASS_MARK } from "@/lib/player/types";
@@ -84,6 +87,14 @@ interface CredentialRow {
  * whose metadata is unit_type='mcq' with at least one parsable question. Hidden/draft/
  * ancestor-hidden units are excluded by the shared visibility authority, so they can
  * never be "required".
+ *
+ * IMPORTANT (D7-RR3-001): this returns the COMPLETE candidate required set and does NOT filter
+ * out malformed/ambiguous MCQs. Silently dropping a malformed required MCQ turned an invalid
+ * requirement into no requirement, which let a learner earn a certificate after passing fewer
+ * MCQs than the credential authored. Instead, the caller gates on
+ * `inspectCredentialHierarchyIntegrity` FIRST (fail closed on any malformed active descendant)
+ * and additionally asserts each returned MCQ is on the exact authored path — never removing one
+ * from the denominator.
  */
 async function getRequiredMcqUnitIds(credentialId: string, db: Queryable): Promise<string[]> {
   const visibleUnitIds = await getEligibleUnitIdsUnder(credentialId, db);
@@ -95,20 +106,11 @@ async function getRequiredMcqUnitIds(credentialId: string, db: Queryable): Promi
     [visibleUnitIds],
   );
 
-  const mcqUnitIds = rows
+  return rows
     .filter((r) => readUnitType(r.metadata) === "mcq")
     .filter((r) => (readMcqContent(r.metadata)?.questions.length ?? 0) > 0)
-    .map((r) => r.id);
-
-  // D7-RR2-001: `getEligibleUnitIdsUnder` is a generic `contains`-descendant walk, so it would
-  // also surface a rogue direct `Credential -> Unit` MCQ, or a unit shared by two credentials.
-  // Require the EXACT authored path to THIS credential, so a malformed/ambiguously-owned MCQ
-  // unit is never counted as a requirement (nor counted under two credentials at once).
-  const exact: string[] = [];
-  for (const id of mcqUnitIds) {
-    if (await unitHasExactPathInCredential(credentialId, id, db)) exact.push(id);
-  }
-  return exact.sort(); // stable order -> deterministic rule snapshot
+    .map((r) => r.id)
+    .sort(); // stable order -> deterministic rule snapshot
 }
 
 /**
@@ -196,10 +198,31 @@ export async function evaluateCredentialCertificateEligibility(
     return { eligible: false, credentialId, reason: "not_enrolled" };
   }
 
+  // D7-RR3-001 — FAIL CLOSED on a malformed active hierarchy, BEFORE building the requirement
+  // set. The whole-credential integrity walk enumerates every ACTIVE `contains` descendant
+  // regardless of kind and rejects any rogue shortcut (e.g. Credential->Unit / Section->Unit),
+  // wrong-kind intermediate, orphan, multiply-parented / ambiguous / two-full-path node, or
+  // cycle. A malformed required MCQ is therefore NEVER dropped from the denominator to make
+  // certification easier: its presence invalidates NEW eligibility until the active graph is
+  // valid. Same `db` client, so the issuer's transaction sees a consistent snapshot.
+  const integrity = await inspectCredentialHierarchyIntegrity(credentialId, db);
+  if (!integrity.ok) {
+    return { eligible: false, credentialId, reason: "invalid_hierarchy" };
+  }
+
   // Condition 4: authoritative assessment data must exist for EVERY required MCQ unit.
   const requiredUnitIds = await getRequiredMcqUnitIds(credentialId, db);
   if (requiredUnitIds.length === 0) {
     return { eligible: false, credentialId, reason: "no_assessment_data" };
+  }
+
+  // Defence in depth (D7-RR3-001): the integrity gate above already guarantees a valid active
+  // graph, so every required MCQ must be on the exact authored path. Assert it and FAIL CLOSED
+  // on any disagreement — never silently drop a unit from the requirement set.
+  for (const unitId of requiredUnitIds) {
+    if (!(await unitHasExactPathInCredential(credentialId, unitId, db))) {
+      return { eligible: false, credentialId, reason: "invalid_hierarchy" };
+    }
   }
 
   // Attempts are scoped to THIS credential (D5-CX-001): a pass recorded under another

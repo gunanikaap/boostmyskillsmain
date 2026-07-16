@@ -1,5 +1,12 @@
 # Day 7 — Completion Note (Native Builder, Publish Readiness, Certification Rule, Maintenance Mode)
 
+> **STATUS (2026-07-16): FOUR Codex NO-GO rounds so far; the fourth remediation is complete but unreviewed.**
+> The round-3 re-review (`0f965b0`) returned NO-GO on a HIGH certificate **fail-open** (D7-RR3-001) plus
+> Medium/Low findings. The fourth remediation makes certificate eligibility **FAIL CLOSED** on an invalid
+> active hierarchy and is the authoritative account — see the final section
+> **"Fourth Codex NO-GO remediation — certificate eligibility fail closed"**. A fifth Codex re-review is
+> required; no reviewed tag exists and this candidate is NOT independently verified.
+>
 > **STATUS (2026-07-15): THREE Codex NO-GO rounds so far; a third remediation is in progress.**
 > Round 1 rejected the first candidate (`3a7c071`) — remediated on the Day 6 baseline (§9). Round 2
 > rejected the first remediation (`a7af3b1`): the nearest-owner check did not enforce the EXACT authored
@@ -561,6 +568,12 @@ consumer (no duplicated SQL, no divergent ownership rules):
   never counted as a requirement, never counted under two credentials, and never earns a certificate. The Day 5
   credential-scoped attempt predicate remains as defence in depth. Issued-certificate snapshots are not
   mutated.
+  > **SUPERSEDED by the fourth remediation (D7-RR3-001) — this filtering approach was FAIL-OPEN.**
+  > Codex round 3 proved that *dropping* a malformed required MCQ from the set turned an invalid requirement
+  > into *no* requirement: a learner who passed 1 of 2 authored MCQs earned a certificate once the 2nd MCQ was
+  > malformed. The corrected behaviour gates NEW eligibility on `inspectCredentialHierarchyIntegrity` and FAILS
+  > CLOSED (`invalid_hierarchy`), never removing a unit from the denominator. See
+  > **"Fourth Codex NO-GO remediation — certificate eligibility fail closed"** at the end of this note.
 
 ### Player malformed-graph policy (documented)
 Chosen policy: **per-node exclusion**, not whole-credential blackout — a top-down node is presented only if it
@@ -642,3 +655,155 @@ remains as defence in depth.
 
 **A fourth Codex re-review is required.** No reviewed tag has been created; this candidate is not claimed GO or
 independently verified.
+
+---
+
+## Fourth Codex NO-GO remediation — certificate eligibility fail closed
+
+> Branch `day7-native-builder-maintenance-remediation-4`, based on the third-remediation review target
+> `0f965b0` (`day7-codex-nogo-rereview3-0f965b0`). This section is authoritative where it conflicts with any
+> earlier section. No prior branch, tag, or commit was moved, amended, or deleted; the reviewed tag is not
+> created; Day 8 is not begun.
+
+### Findings addressed (Codex round-3 re-review of `0f965b0`)
+- **D7-RR3-001 (HIGH) — certificate fail-open.** `getRequiredMcqUnitIds` built the required-MCQ set by
+  *filtering* the visible MCQ descendants through `unitHasExactPathInCredential`. When a required MCQ was
+  malformed/ambiguous (e.g. a valid `Credential→Section→Subsection→Unit` MCQ plus a rogue direct
+  `Credential→Unit` edge, or a unit shared by two credentials), the filter **dropped** it from the set. An
+  invalid *requirement* thereby became *no* requirement: a learner who had passed a strictly smaller subset of
+  the authored MCQs (1 of 2) became eligible and earned a certificate. The eligibility helper was fail-OPEN.
+- **D7-RR3-002 (MEDIUM) — progress/player inconsistency.** Progress rollups counted *all* generic visible
+  descendants (`getEligibleUnitIdsUnder`), while the learner player tree prunes malformed/ambiguous units. A
+  rogue active unit inflated the denominator, so progress disagreed with the tree the learner actually sees.
+- **D7-RR3-003 (LOW) — cycle fixtures committed then deleted.** The two malformed suites created a cyclic
+  `contains` edge, asserted, then deleted it. A hard kill between commit and delete could leave a committed
+  cycle that hangs the cycle-unsafe Day 1 `VISIBLE_CTE` process-wide.
+- **D7-CX-003 (LOW)** dev-HTTP-only observation and **D7-RX-003 (INFO)** FormData context — addressed below.
+
+### Root cause (D7-RR3-001)
+The eligibility policy treated "this required unit is malformed" identically to "this unit is not a
+requirement". Filtering is the wrong operation for a *required* set: removing an element weakens the
+denominator and makes certification **easier**, which is the opposite of the safe direction. The safe policy
+is to treat any malformed *active* descendant as a whole-credential defect and refuse NEW eligibility until the
+active graph is valid.
+
+### The fix — fail closed, never drop
+1. **Gate first.** `evaluateCredentialCertificateEligibility` now calls
+   `inspectCredentialHierarchyIntegrity(credentialId, db)` immediately after the enrolment check and BEFORE
+   building the requirement set. The integrity walk enumerates every ACTIVE `contains` descendant regardless of
+   kind and rejects any rogue shortcut (`Credential→Unit`, `Section→Unit`, …), wrong-kind intermediate, orphan,
+   multiply-parented / ambiguous / two-full-path node, or cycle. On `!integrity.ok` it returns
+   `{ eligible: false, reason: "invalid_hierarchy" }`.
+2. **Never remove a unit.** `getRequiredMcqUnitIds` no longer filters by exact path — it returns the COMPLETE
+   candidate set of visible MCQ descendants that have at least one parsable question (sorted for a deterministic
+   `rule_snapshot`). A malformed required MCQ is therefore never silently removed from the denominator.
+3. **Defence in depth.** After the (now valid) integrity gate, the caller still asserts each required unit is on
+   the exact authored path (`unitHasExactPathInCredential`) and FAILS CLOSED (`invalid_hierarchy`) on any
+   disagreement — belt-and-braces, never a silent drop.
+4. **New reason.** `CertificateIneligibleReason` gains `"invalid_hierarchy"` (distinct from
+   `no_assessment_data`), so the fail-closed decision is explicit and testable.
+
+### Hierarchy-integrity call placement
+The gate runs on the SAME `db` client that the issuer passes, so when issuance runs inside the Day 4 MCQ
+transaction the integrity check, the required-set computation, the attempt reads, and the certificate INSERT
+all observe one consistent snapshot. There is no window in which the graph is validated against one snapshot and
+the certificate written against another.
+
+### Authoritative issuance transaction & existing-certificate behaviour
+- `issueCertificateIfEligible` / `issueCertificateInTransaction` are unchanged and remain the single issuance
+  boundary; the fix lives entirely in the eligibility authority they call, so every caller inherits fail-closed
+  behaviour.
+- **Case A (no cert yet, hierarchy invalid):** eligibility returns `invalid_hierarchy` → `issued:false`, no row
+  written.
+- **Case B (cert already issued, hierarchy later corrupted):** the issuer's fast path
+  (`getActiveCertificate` → return existing) short-circuits BEFORE re-evaluation, so an already-earned
+  certificate is never revoked or mutated by a later corruption. Immutability and idempotency
+  (`certificates_one_active_per_user_node_uidx`, immutable `rule_snapshot`) are preserved.
+- **Case C (hierarchy repaired):** once the rogue/ambiguous edge is removed the integrity gate passes and a
+  genuinely-eligible learner earns the certificate normally.
+
+### Cross-credential attempts
+Unchanged and still correct: the Day 5 credential-scoped attempt predicate (D5-CX-001) remains as defence in
+depth, so a pass recorded under another credential that happens to share a unit never counts here. With the
+integrity gate, a shared/two-full-path unit now also makes BOTH credentials fail closed for NEW eligibility.
+
+### Progress assessment (D7-RR3-002)
+New private helper `eligibleUnitIdsForRollup(nodeId, db)`: when `nodeId` is a **credential**, the denominator is
+restricted to exact-authored-path units (`unitHasExactPathInCredential`) — exactly the set the player tree
+presents; for other container kinds the visible-descendant set is unchanged (no Day 3 model rewrite).
+`getNodeProgress` and `getProgrammeProgress` (per linked credential) use it, so progress and the player tree
+agree and a rogue active unit can no longer inflate the denominator.
+
+### Cycle-test change (D7-RR3-003)
+Both malformed suites now build the cyclic `contains` edge inside a **rollback-only** transaction (a
+`withTransaction` body that always throws a sentinel after the assertions, so the tx rolls back). The cycle edge
+is passed to the readiness/integrity call via the transaction client and is **never committed**; an added check
+confirms 0 cyclic edges remain visible outside the tx. A hard kill can no longer leave a committed cycle.
+
+### New tests + real counts
+- **NEW `tests/integration/certificate-hierarchy.itest.mts` (36 checks), script `itest:certificate-hierarchy`,
+  wired into `verify:all` after `itest:certificates`.** It drives the REAL issuance boundary
+  (`submitMcqAttempt` → `issueCertificateInTransaction`), not just the eligibility helper, and uses independent
+  oracles — raw SQL `certificates` row counts and a recursive-descendant SQL query (`stillUnderCredential`) — so
+  the hierarchy helper is never its own oracle. Coverage: valid baseline issues exactly one cert; **the exact
+  Codex reproduction** (pass 1 of 2 required MCQs, malform the 2nd via a direct `Credential→B` edge →
+  `invalid_hierarchy`, 0 certs); other malformed shapes; existing-cert immutability under later corruption;
+  repair path issues normally; state transition (a hidden malformed unit does not block; activating it fails
+  closed; an earlier cert is not revoked); no-side-effects.
+- **`tests/integration/certificates.itest.mts`** — 3 D5-CX-001 assertions updated from
+  `reason === "no_assessment_data"` to `reason === "invalid_hierarchy"` (the malformed shared-unit fixture is
+  now caught by the stronger integrity gate). Count unchanged at **163**.
+- **`builder-publish-read-path.itest.mts`** now **55** (added 2 progress-denominator checks proving
+  progress total == player unit count, excluding ambiguous/rogue units; cycle section moved to a rollback-only
+  tx with a not-committed check). **`builder-context-malformed.itest.mts`** now **59** (cycle section moved to a
+  rollback-only tx with 0-committed checks).
+
+### Certificate check-count reconciliation
+The `itest:certificates` suite remains **163** (was 174 before the round-3 D5-CX-001 rewrite that recognised the
+shared-unit fixture as malformed; that 174→163 move is documented in the round-3 "Compatibility change"
+section). This remediation adds a **separate** suite (`itest:certificate-hierarchy`, 36 checks) rather than
+growing the 163 count, so the 174/163 history is unchanged and the new fail-closed coverage is additive.
+
+### Commands run
+- `npm run verify:all` — **exit 0, ORDINARY (no escalation on this machine).** All suites pass including the new
+  36 `certificate-hierarchy` checks, 55 `builder-publish-read-path`, 59 `builder-context-malformed`, and 163
+  `certificates`. `npm run typecheck` exit 0; `npm run lint` exit 0; `npm run build` exit 0. (The
+  `.local-storage/__test__` EPERM that Codex hits under its sandbox is a filesystem restriction, not an
+  application defect; the ordinary gate passes here.)
+- **Independent reproduction** at the real boundary printed: `[baseline valid] eligible-before-B: false reason:
+  no_assessment_data certs: 0`; `[malformed B] eligible: false reason: invalid_hierarchy issue.issued: false
+  certs: 0`; `[repaired] certs: 1`; `[idempotent] issued: false alreadyIssued: true certs: 1` — confirming the
+  fail-open is closed, repair works, and issuance is idempotent.
+
+### Runtime (development HTTP, port 3103)
+`/local-auth` 200. Builder auth on `/admin/credentials/[id]/builder`: anonymous → 307 `/forbidden`, learner →
+307 `/forbidden`, admin → 200. **The fix through the real service boundary:** a PUBLISHED credential with a
+valid MCQ A and a rogue direct `Credential→MCQ B` edge — the seeded learner passes A via `submitMcqAttempt`
+(`SUBMIT_OK=true`) and **0** certificates are written for that credential; the learner's `/account/certificates`
+page loads (200) and contains **0** occurrences of the credential — no certificate appears. Maintenance ON →
+learner `/courses` 307 `/maintenance`, learner `/` 200 (home exempt), `/maintenance` 200, admin
+`/admin/settings` 200 (admin exempt), `/local-auth` 200 (exempt); maintenance OFF → `/courses` recovers to 200.
+Maintenance left **disabled** (verified in DB). The dev process started for this verification was stopped and no
+listener remains on 3103.
+
+### Database & command actions (accurate)
+- **Destructive Git commands used: none.** No branch/tag/commit was moved, amended, rebased, reset, or deleted.
+  Only the new branch `day7-native-builder-maintenance-remediation-4` was created and one commit added to it.
+- **Database cleanup performed: exact scoped action only** — the six `content_nodes` (and their dependent
+  `content_links` / `assessment_attempts` / `progress_records` / `enrollments` / `certificates`) created by
+  THIS session's runtime HTTP fixture (slug prefix `rtc%`) were deleted by id; 0 remain. Seeded users and the
+  seed catalogue are intact.
+- **Full local purge/reseed performed: NO** (not this session). A full purge/reseed was performed in the
+  round-3 session — documented in the round-3 "Cleanup" note above — to clear a committed cycle that had hung
+  `VISIBLE_CTE`. This remediation eliminates that class of hazard at the source by making the two cycle fixtures
+  rollback-only, so no purge/reseed was needed or done here.
+
+### Clean history
+`day7-codex-nogo-rereview3-0f965b0` (the review base) is HEAD and an ancestor of the remediation-4 commit;
+remediation-1/-2/-3 are all ancestors; the working tree touches **no** migration, seed, or lockfile. (The
+standalone `day7-native-builder-maintenance` branch/tag pointing at a parallel `3a7c071` is pre-existing repo
+structure from earlier sessions and was not touched.)
+
+### Status
+**A fifth Codex re-review is required.** The reviewed tag has NOT been created; this candidate is not claimed GO
+and is not independently verified beyond the local gate and reproduction described above.

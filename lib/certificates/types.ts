@@ -18,7 +18,11 @@ export type CertificateIneligibleReason =
   | "not_visible"
   | "not_enrolled"
   | "no_assessment_data"
-  | "below_pass_mark";
+  | "below_pass_mark"
+  // D7-RR3-001: the credential's ACTIVE authored hierarchy is malformed/ambiguous (e.g. a rogue
+  // direct Credential->Unit, a shortcut, or a multiply-parented/shared MCQ). NEW eligibility fails
+  // CLOSED rather than silently dropping the offending unit from the requirement set.
+  | "invalid_hierarchy";
 
 /** Where the applied pass mark came from. */
 export type PassMarkSource = "credential_certificate_metadata" | "credential_metadata" | "default";

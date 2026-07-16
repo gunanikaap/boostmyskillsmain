@@ -790,16 +790,18 @@ async function main(): Promise<void> {
     );
     check("NO attempt row was written for the malformed unit", attemptRow.length === 0);
 
-    // The malformed unit is not a valid requirement for EITHER credential -> both fail closed.
+    // The malformed shared unit makes each credential's ACTIVE hierarchy invalid -> both fail
+    // CLOSED with `invalid_hierarchy` (D7-RR3-001: a malformed active descendant is never dropped
+    // from the requirement set; it invalidates new eligibility until the graph is valid).
     const aEval = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credAId);
     check(
-      "credential A is ineligible (a malformed unit is not a valid requirement)",
-      aEval.eligible === false && aEval.reason === "no_assessment_data",
+      "credential A is ineligible via invalid_hierarchy (malformed active graph)",
+      aEval.eligible === false && aEval.reason === "invalid_hierarchy",
     );
     const bEval = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credBId);
     check(
-      "credential B is ineligible (the shared unit does not leak into B)",
-      bEval.eligible === false && bEval.reason === "no_assessment_data",
+      "credential B is ineligible via invalid_hierarchy (the shared unit does not leak into B)",
+      bEval.eligible === false && bEval.reason === "invalid_hierarchy",
     );
 
     section("D7-RR2-001: even a hand-inserted, credential-scoped attempt on it cannot earn a cert:");
@@ -815,7 +817,7 @@ async function main(): Promise<void> {
     });
     const aEval2 = await evaluateCredentialCertificateEligibility(sh.learnerId, sh.credAId);
     check("a scoped attempt on a malformed unit still cannot earn a certificate", aEval2.eligible === false);
-    check("reason remains no_assessment_data", aEval2.eligible === false && aEval2.reason === "no_assessment_data");
+    check("reason remains invalid_hierarchy", aEval2.eligible === false && aEval2.reason === "invalid_hierarchy");
     const aIssue = await issueCertificateIfEligible(sh.learnerId, sh.credAId);
     check("no certificate is issued for the malformed shared unit", aIssue.issued === false);
     check("no active certificate for credential A", (await countActiveCerts(sh.learnerId, sh.credAId)) === 0);

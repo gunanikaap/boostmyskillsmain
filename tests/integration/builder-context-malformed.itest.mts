@@ -14,7 +14,21 @@
 
 import { randomUUID } from "node:crypto";
 import { query } from "@/lib/db/pool";
+import { withTransaction, type Queryable } from "@/lib/db/tx";
 import { check, closePool, section, summarize } from "./harness.mts";
+
+/** Run `fn` in a transaction that ALWAYS rolls back — a cycle edge is never globally committed. */
+async function rollbackTx(fn: (tx: Queryable) => Promise<void>): Promise<void> {
+  const ROLLBACK = Symbol("rollback");
+  try {
+    await withTransaction(async (tx) => {
+      await fn(tx);
+      throw ROLLBACK;
+    });
+  } catch (e) {
+    if (e !== ROLLBACK) throw e;
+  }
+}
 
 import {
   archiveStructureNode,
@@ -252,15 +266,20 @@ async function main(): Promise<void> {
     const cycB = await mkNode("subsection");
     await link(credL, cycA);
     await link(cycA, cycB);
-    await link(cycB, cycA, 2); // back edge -> cycA now has parents {credL, cycB}
-    // The bounded fixed-depth walk cannot recurse; the test simply completing proves no hang.
-    check("19. a cyclic structural graph is rejected without hanging", nf(await assertExactNodePathInCredential(credL, cycB, "subsection")));
-    check("19b. a node inside the cycle is also rejected", nf(await assertExactNodePathInCredential(credL, cycA, "section")));
-    // Remove the cycle edge immediately. The bounded exact-path walk above is cycle-safe, but the
-    // Day 1 global VISIBLE_CTE (used elsewhere) has no cycle guard, so a cyclic edge left behind by
-    // a killed run would hang every catalogue/player read against the shared dev DB. Tear it down
-    // as soon as it has served its purpose.
-    await query(`DELETE FROM content_links WHERE parent_id = $1 AND child_id = $2 AND relation = 'contains'`, [cycB, cycA]);
+    // D7-RR3-003: the back edge (cycB -> cycA) is created in a ROLLBACK-ONLY transaction and the
+    // assertions run on that same client, so a cyclic `contains` edge is NEVER globally committed —
+    // a hard kill cannot leave a cycle that would hang the Day 1 (cycle-unsafe) VISIBLE_CTE. The
+    // bounded exact-path walk terminates safely even with the cycle present in the transaction.
+    await rollbackTx(async (tx) => {
+      await tx.query(`INSERT INTO content_links (parent_id, child_id, relation, position) VALUES ($1, $2, 'contains', 2)`, [cycB, cycA]);
+      check("19. a cyclic structural graph is rejected without hanging", nf(await assertExactNodePathInCredential(credL, cycB, "subsection", tx)));
+      check("19b. a node inside the cycle is also rejected", nf(await assertExactNodePathInCredential(credL, cycA, "section", tx)));
+    });
+    // Prove the cycle edge was never committed globally (rollback safety).
+    check(
+      "19c. the cycle edge was never committed globally (rollback-only)",
+      (await query<{ n: number }>(`SELECT count(*)::int n FROM content_links WHERE parent_id=$1 AND child_id=$2 AND relation='contains'`, [cycB, cycA]))[0].n === 0,
+    );
 
     // 20. Nonexistent but well-formed UUID
     check("20. a well-formed nonexistent UUID is safely rejected", nf(await assertExactNodePathInCredential(credV, randomUUID(), "section")));

@@ -24,7 +24,7 @@ import {
   getEligibleUnitIdsUnder,
   getEligibleProgrammeCredentialIds,
 } from "@/lib/content/visibility";
-import { resolveExactUnitCredentialId } from "@/lib/content/hierarchyIntegrity";
+import { resolveExactUnitCredentialId, unitHasExactPathInCredential } from "@/lib/content/hierarchyIntegrity";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import {
   isProgressStatus,
@@ -102,13 +102,36 @@ export async function markUnitProgress(
   return { ok: true, status };
 }
 
+/**
+ * Visible units under `nodeId`. When `nodeId` is a CREDENTIAL, the denominator is restricted to
+ * units on the EXACT authored path Credential -> Section -> Subsection -> Unit (D7-RR3-002), so a
+ * malformed/ambiguous ACTIVE unit — a rogue direct `Credential -> Unit`, a valid-path-plus-shortcut
+ * unit, or a shared/two-full-path unit — cannot distort completion. This is exactly the set the
+ * learner player tree presents (which prunes the same units), keeping progress and the player
+ * consistent. For other container kinds the visible-descendant set is unchanged.
+ */
+async function eligibleUnitIdsForRollup(nodeId: string, db: Queryable): Promise<string[]> {
+  const visible = await getEligibleUnitIdsUnder(nodeId, db);
+  if (visible.length === 0) return visible;
+  const kindRows = await db.query<{ node_type: string }>(
+    `SELECT node_type FROM content_nodes WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+    [nodeId],
+  );
+  if (kindRows[0]?.node_type !== "credential") return visible;
+  const exact: string[] = [];
+  for (const unitId of visible) {
+    if (await unitHasExactPathInCredential(nodeId, unitId, db)) exact.push(unitId);
+  }
+  return exact;
+}
+
 /** Progress rollup for any container node (credential / section / subsection). */
 export async function getNodeProgress(
   userId: string,
   nodeId: string,
   db: Queryable = { query },
 ): Promise<ProgressSummary> {
-  const unitIds = await getEligibleUnitIdsUnder(nodeId, db);
+  const unitIds = await eligibleUnitIdsForRollup(nodeId, db);
   const completed = await countCompleted(userId, unitIds, db);
   return computeSummary(unitIds.length, completed);
 }
@@ -125,7 +148,9 @@ export async function getProgrammeProgress(
   const credentialIds = await getEligibleProgrammeCredentialIds(programmeId, db);
   const unitSet = new Set<string>();
   for (const credentialId of credentialIds) {
-    for (const unitId of await getEligibleUnitIdsUnder(credentialId, db)) {
+    // Each linked credential's denominator is exact-path filtered (D7-RR3-002), so a malformed
+    // active unit in one credential cannot distort the programme rollup either.
+    for (const unitId of await eligibleUnitIdsForRollup(credentialId, db)) {
       unitSet.add(unitId);
     }
   }

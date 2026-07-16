@@ -13,13 +13,32 @@
 
 import { randomUUID } from "node:crypto";
 import { query } from "@/lib/db/pool";
+import { withTransaction, type Queryable } from "@/lib/db/tx";
 import { check, closePool, section, summarize } from "./harness.mts";
+
+/**
+ * Run `fn` inside a transaction that ALWAYS rolls back, so any rows it inserts (notably a
+ * cycle-forming `contains` edge) are never globally committed. `fn` runs its assertions on the
+ * transaction client; the harness check counters are plain JS state and survive the rollback.
+ */
+async function rollbackTx(fn: (tx: Queryable) => Promise<void>): Promise<void> {
+  const ROLLBACK = Symbol("rollback");
+  try {
+    await withTransaction(async (tx) => {
+      await fn(tx);
+      throw ROLLBACK;
+    });
+  } catch (e) {
+    if (e !== ROLLBACK) throw e;
+  }
+}
 
 import { getPublishReadinessReport } from "@/lib/admin/builder/publishReadiness";
 import { publishNode } from "@/lib/admin/content/publishing";
 import { performPublishState, type AdminActionDeps } from "@/lib/admin/content/adminActions";
 import { getUnitForLearner } from "@/lib/player/getUnitForLearner";
 import { getCredentialPlayer } from "@/lib/player/playerData";
+import { getCredentialProgress } from "@/lib/progress/progress";
 import { markReadingOrVideoComplete } from "@/lib/player/markComplete";
 import { submitMcqAttempt } from "@/lib/player/mcq";
 import { markUnitProgress } from "@/lib/progress/progress";
@@ -244,19 +263,20 @@ async function main(): Promise<void> {
     void pr;
 
     const cy = await validCredential([READING_META]);
-    // Add a back edge subsection -> section to form a cycle. Publish readiness uses the BOUNDED
-    // integrity walk (never the global recursive VISIBLE_CTE), so it terminates safely.
     const cySectionId = (await query<{ id: string }>(`SELECT cn.id FROM content_links cl JOIN content_nodes cn ON cn.id=cl.parent_id WHERE cl.child_id=$1 AND cn.node_type='section' LIMIT 1`, [cy.sub]))[0].id;
-    await link(cy.sub, cySectionId, 9);
-    const cyReport = await getPublishReadinessReport(adminId, cy.cred);
-    check("33. a cyclic structure FAILS readiness safely (no hang)", cyReport.ok && !cyReport.value.ok);
-    // IMPORTANT: remove the cycle edge before any later step runs a global visibility query.
-    // VISIBLE_CTE (the Day 1 ancestor authority, intentionally not rewritten here) walks
-    // `contains` ancestry over ALL nodes without a cycle guard, so a lingering cyclic edge would
-    // hang every catalogue/player read process-wide. The app itself never creates a cycle (the
-    // builder rejects it and publish readiness blocks it); this fixture is a direct-SQL injection
-    // that must be torn down as soon as it has been asserted against.
-    await query(`DELETE FROM content_links WHERE parent_id = $1 AND child_id = $2 AND relation = 'contains'`, [cy.sub, cySectionId]);
+    // D7-RR3-003: the cycle-forming back edge is created in a ROLLBACK-ONLY transaction and the
+    // readiness assertion runs on that SAME transaction client, so a cyclic `contains` edge is
+    // NEVER globally committed. A hard process kill therefore cannot leave a cycle that would hang
+    // the Day 1 (cycle-unsafe) VISIBLE_CTE process-wide. Readiness itself uses only the BOUNDED
+    // integrity walk, so it terminates safely even with the cycle present in the transaction.
+    await rollbackTx(async (tx) => {
+      await tx.query(`INSERT INTO content_links (parent_id, child_id, relation, position) VALUES ($1, $2, 'contains', 9)`, [cy.sub, cySectionId]);
+      const cyReport = await getPublishReadinessReport(adminId, cy.cred, tx);
+      check("33. a cyclic structure FAILS readiness safely (no hang)", cyReport.ok && !cyReport.value.ok);
+    });
+    // Prove the cycle edge was never committed globally (rollback safety).
+    const cyLeft = (await query<{ n: number }>(`SELECT count(*)::int n FROM content_links WHERE parent_id=$1 AND child_id=$2 AND relation='contains'`, [cy.sub, cySectionId]))[0].n;
+    check("33b. the cycle edge was never committed globally (rollback-only)", cyLeft === 0);
 
     // =====================================================================
     section("");
@@ -309,6 +329,22 @@ async function main(): Promise<void> {
     check("24/player. the valid unit appears in the player tree", playerUnitIds.includes(validUnit));
     check("player. the ambiguous unit is EXCLUDED from the player tree", !playerUnitIds.includes(sharedUnit2));
     check("player. direct access to the ambiguous unit still fails", nf(await getUnitForLearner(learnerId, pubSlug, sharedUnit2)));
+
+    // D7-RR3-002: the progress DENOMINATOR must match the player tree — a malformed/ambiguous
+    // active unit must not silently inflate or deflate completion.
+    const pubProgress = await getCredentialProgress(learnerId, pubCred);
+    check(
+      "D7-RR3-002. progress total equals the player unit count (ambiguous unit excluded)",
+      pubProgress.total === playerUnitIds.length && pubProgress.total === 1,
+    );
+    // The rogue-edge credential r has one valid Reading unit + three direct rogue units; its
+    // progress denominator must count only the valid unit, matching the player.
+    const rProgress = await getCredentialProgress(learnerId, r.cred);
+    const rPlayerCount = (await getCredentialPlayer(learnerId, rCredSlug))?.sections.flatMap((s) => s.subsections.flatMap((sub) => sub.units)).length ?? -1;
+    check(
+      "D7-RR3-002. rogue direct units are excluded from the progress total (matches player)",
+      rProgress.total === 1 && rProgress.total === rPlayerCount,
+    );
 
     // Actual publish action (performPublishState) on the rogue-edge credential.
     const fd = new FormData();
