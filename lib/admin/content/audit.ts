@@ -70,7 +70,10 @@ export type AuditAction =
   // Day 8 — OLX import lifecycle
   | "olx_import_succeeded"
   | "olx_import_rejected"
-  | "olx_import_failed";
+  | "olx_import_failed"
+  // Day 9 — OLX export lifecycle (additive; no Day 8 action is changed)
+  | "olx_export_succeeded"
+  | "olx_export_failed";
 
 /** Values that are safe to persist in audit_events.diff. */
 export type AuditMetadata = Record<string, string | number | boolean | null | string[]>;

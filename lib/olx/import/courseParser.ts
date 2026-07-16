@@ -65,17 +65,52 @@ function escapeText(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+/** Decode one XML-entity pass for user-visible text and attributes. */
+function decodeXmlEntities(value: string): string {
+  return value.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos|nbsp));/gi, (entity, dec, hex, named) => {
+    if (named) {
+      switch (named.toLowerCase()) {
+        case "amp":
+          return "&";
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+          return "'";
+        case "nbsp":
+          return " ";
+      }
+    }
+    const code = dec ? Number(dec) : Number.parseInt(hex, 16);
+    if (!Number.isFinite(code) || code < 0) return entity;
+    const legalXmlChar =
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff);
+    if (!legalXmlChar) return entity;
+    try {
+      return String.fromCodePoint(code);
+    } catch {
+      return entity;
+    }
+  });
+}
+
 /** First attribute value on a raw open-tag string. */
 function attr(tag: string, name: string): string | null {
   const m = tag.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i"));
-  return m ? m[1] : null;
+  return m ? decodeXmlEntities(m[1]) : null;
 }
 
 /** Strip all tags and collapse whitespace to plain text. */
 function stripTags(html: string): string {
-  return html
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
+  return decodeXmlEntities(html.replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -113,7 +148,7 @@ function childRefs(xml: string, childTag: string): string[] {
   const re = new RegExp(`<${childTag}\\b[^>]*\\burl_name\\s*=\\s*"([^"]*)"[^>]*/?>`, "gi");
   const out: string[] = [];
   let m: RegExpExecArray | null;
-  while ((m = re.exec(xml)) !== null) out.push(m[1]);
+  while ((m = re.exec(xml)) !== null) out.push(decodeXmlEntities(m[1]));
   return out;
 }
 

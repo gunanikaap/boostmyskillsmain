@@ -92,6 +92,38 @@ console.log("MCQ mapping (single-select) — answer key stays server-side in pay
   check("mcq payload validates", validateUnitPayload(mcq.unitInput).ok);
 }
 
+console.log("XML entities decode exactly once in visible text:");
+{
+  const specs = minimalOlxSpecs();
+  specs[1] = {
+    name: specs[1].name,
+    data: `<course display_name="A &amp; B"><chapter url_name="ch1"/></course>`,
+  };
+  specs[2] = {
+    name: specs[2].name,
+    data: `<chapter display_name="Chapter &amp; One"><sequential url_name="seq1"/></chapter>`,
+  };
+  specs[3] = {
+    name: specs[3].name,
+    data: `<sequential display_name="Subsection &lt;One&gt;"><vertical url_name="v1"/><vertical url_name="v2"/></sequential>`,
+  };
+  const idx = specs.findIndex((s) => s.name.endsWith("/problem/p1.xml"));
+  specs[idx] = {
+    name: specs[idx].name,
+    data: `<problem display_name="Knowledge &quot;check&quot;"><multiplechoiceresponse><label>A &amp; B &lt; C &apos;quoted&apos;</label><choicegroup type="MultipleChoice"><choice correct="false">A &amp;amp; B</choice><choice correct="true">Right &gt; Wrong</choice></choicegroup></multiplechoiceresponse></problem>`,
+  };
+  const p = planFor(specs);
+  const q = p.sections[0].subsections[0].units[3].unitInput.mcqQuestions?.[0];
+  check("course title decodes entities", p.courseTitle === "A & B");
+  check("chapter title decodes entities", p.sections[0].title === "Chapter & One");
+  check("subsection title decodes entities", p.sections[0].subsections[0].title === "Subsection <One>");
+  check("problem title decodes attribute entities", p.sections[0].subsections[0].units[3].title === 'Knowledge "check"');
+  check("prompt decodes XML entities", q?.prompt === "A & B < C 'quoted'");
+  check("option text decodes one pass only", q?.options[0].text === "A &amp; B");
+  check("correct option text decodes entities", q?.options[1].text === "Right > Wrong");
+  check("entity-decoded MCQ payload validates", validateUnitPayload(p.sections[0].subsections[0].units[3].unitInput).ok);
+}
+
 console.log("Unsupported block preserved (never dropped):");
 {
   const p = planFor();
