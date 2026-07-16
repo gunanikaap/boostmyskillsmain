@@ -144,3 +144,43 @@ verified with **0** OLX jobs/nodes/files/test-users. No dependency added (lockfi
 migration, no Open edX tables, no secrets. **Day 9 was not started.**
 
 **Status:** Day 8 remediation complete and ready for Codex re-review. Day 9 has not started.
+
+---
+
+# Final independent Codex re-review (2026-07-16)
+
+Full re-review record: `docs/ai-findings/day8_codex_rereview.md` (preserved unchanged).
+
+- **Verdict: GO WITH NON-BLOCKING FOLLOW-UPS**
+- **Reviewed application commit:** `9e429a77d48eafcfa0ebc44da9dfeadff31814f4`
+- **Original Day 8 tag remains historical at:** `c27c2c433b34903e25fd65f4464893e2daf739dc`
+- **D8-CX-001:** resolved
+- **D8-CX-002:** resolved
+- **D8-CX-003:** resolved
+- **Critical findings:** none
+- **High findings:** none
+- **Real MC36 admin HTTP upload:** independently reproduced (`next dev` :3111; 11,362,802-byte MC36 →
+  HTTP 303, not 413; job succeeded; draft+hidden; raw archive private; learner isolation confirmed)
+- **Independent archive adversarial verification:** passed (byte-built cases, not the repo fixture helper)
+- **Independent transaction consistency verification:** passed (rollback + post-commit-hook cases)
+- **Days 1–7 regression verification:** passed
+- **Day 8 status: accepted**
+- **Reviewed tag:** `day8-olx-safe-import-reviewed` (annotated, points to `9e429a77`)
+- **Day 9 may begin after the reviewed tag is created.**
+
+## Non-blocking follow-ups (tracked for later hardening — NOT Day 8 blockers)
+
+These do **not** block acceptance of Day 8; they are recorded for a later hardening pass:
+
+1. **D8-RR-001 (Medium)** — add an explicit safe upper bound (and digit-only parsing) to the
+   environment-configured compressed archive cap `OLX_MAX_COMPRESSED_BYTES`.
+2. **D8-RR-002 (Medium)** — narrow or more fully justify the current 16 MB multipart-overhead allowance
+   (and consider bounding non-file form fields).
+3. **D8-RR-003 (Medium)** — add a recovery/reconciliation path for the case where both the import
+   transaction and the subsequent failed-job status update fail, leaving a stale `running` job.
+4. **D8-RR-004 (Low)** — ensure all applicable tests remove local storage objects as well as
+   `files`-table rows.
+
+**No code was changed during this close-out.** The reviewed application commit is `9e429a77`; the
+review documentation was committed separately after the reviewed tag was created. **Day 9 has not
+started.**
