@@ -45,7 +45,10 @@ export async function extractToTempDir(entries: SafeArchiveEntry[]): Promise<Tem
         throw new Error("extraction target escaped the temp root");
       }
       await mkdir(path.dirname(dest), { recursive: true });
-      await writeFile(dest, entry.bytes);
+      // `wx` fails if the destination already exists — a final guard so a validated
+      // entry list can never overwrite an earlier extraction target (the validator's
+      // collision registry already rejects colliding destinations before we get here).
+      await writeFile(dest, entry.bytes, { flag: "wx" });
       fileCount += 1;
     }
     return { dir, fileCount, cleanup };

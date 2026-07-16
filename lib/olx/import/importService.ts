@@ -59,6 +59,12 @@ export interface RunImportResult {
   summary: OlxImportSummary;
 }
 
+/** Optional lifecycle hooks. `afterCommit` runs post-commit and is BEST-EFFORT: a
+ *  throw is swallowed and can never flip a committed succeeded job (D8-CX-003). */
+export interface RunImportHooks {
+  afterCommit?: () => Promise<void>;
+}
+
 const EMPTY_SUMMARY = (originalFilename: string | null): OlxImportSummary => ({
   originalFilename,
   rawArchiveFileId: null,
@@ -71,6 +77,23 @@ const EMPTY_SUMMARY = (originalFilename: string | null): OlxImportSummary => ({
   readiness: null,
   rejectionReason: null,
 });
+
+/** Condense a publish-readiness report into the compact snapshot stored on the job. */
+function buildReadinessSnapshot(report: {
+  ok: boolean;
+  errors: Record<string, string>;
+  structureErrors: Array<{ message: string }>;
+}): NonNullable<OlxImportSummary["readiness"]> {
+  return {
+    ok: report.ok,
+    errorCount: Object.keys(report.errors).length,
+    structureErrorCount: report.structureErrors.length,
+    messages: [
+      ...Object.values(report.errors),
+      ...report.structureErrors.map((e) => e.message),
+    ].slice(0, 50),
+  };
+}
 
 /** Public wrapper around the archive-safety gate (used by tests + the CLI). */
 export function validateOlxArchive(
@@ -175,7 +198,7 @@ export async function mapOlxCourseToDraftCredential(
   actorId: string,
   plan: OlxImportPlan,
   ctx: { jobId: string; rawArchiveFileId: string | null; originalFilename: string | null; projectId?: string | null },
-): Promise<AdminResult<{ credentialId: string; slug: string; title: string }>> {
+): Promise<AdminResult<{ credentialId: string; slug: string; title: string; summary: OlxImportSummary }>> {
   return withTransaction(async (tx) => {
     const title = plan.courseTitle?.trim() || fallbackTitleFromFilename(ctx.originalFilename);
     const organisation = plan.courseOrg?.trim() || null;
@@ -280,7 +303,37 @@ export async function mapOlxCourseToDraftCredential(
       tx,
     );
 
-    return { ok: true as const, value: { credentialId: credential.id, slug: credential.slug, title: credential.title } };
+    // D8-CX-003: snapshot publish-readiness AND finalise the job INSIDE the same
+    // transaction. A committed draft can therefore never coexist with a job that is
+    // marked failed or missing its output_node_id — success (content + audit + job row)
+    // commits atomically or not at all. Readiness reads the tx-visible (uncommitted)
+    // tree through the same client, so it sees exactly what is being committed.
+    const readinessReport = await getPublishReadinessReport(actorId, credential.id, tx);
+    const readiness = readinessReport.ok ? buildReadinessSnapshot(readinessReport.value) : null;
+
+    const summary: OlxImportSummary = {
+      originalFilename: ctx.originalFilename,
+      rawArchiveFileId: ctx.rawArchiveFileId,
+      rawArchiveStored: ctx.rawArchiveFileId != null,
+      outputNodeId: credential.id,
+      outputSlug: credential.slug,
+      course: {
+        id: plan.courseId,
+        org: plan.courseOrg,
+        run: plan.courseRunUrlName,
+        title: plan.courseTitle,
+      },
+      counts: plan.counts,
+      warnings: plan.warnings.slice(0, 50),
+      readiness,
+      rejectionReason: null,
+    };
+    await finishJob(ctx.jobId, "succeeded", summary, null, tx);
+
+    return {
+      ok: true as const,
+      value: { credentialId: credential.id, slug: credential.slug, title: credential.title, summary },
+    };
   }).catch((err) => {
     if (isUniqueViolation(err)) {
       return { ok: false as const, code: "slug_taken" as const };
@@ -305,6 +358,7 @@ export async function runOlxImport(
   actorId: string | null,
   input: RunImportInput,
   overrides: Partial<OlxArchiveLimits> = {},
+  hooks: RunImportHooks = {},
 ): Promise<AdminResult<RunImportResult>> {
   const actor = await requireAdminActor(actorId);
   if (!actor.ok) return actor;
@@ -366,8 +420,11 @@ export async function runOlxImport(
   await markJobRunning(jobId, rawArchiveFileId);
 
   // 4) Materialise the validated entries to a unique temp dir (independent containment
-  //    check), then create the draft in ONE transaction. Temp dir is always cleaned up.
+  //    check), then create the draft AND finalise the job in ONE transaction
+  //    (D8-CX-003 — content, audit, readiness snapshot and job status commit atomically).
+  //    Temp dir is always cleaned up.
   const extraction = await extractToTempDir(validation.entries);
+  let outcome: RunImportResult | null = null;
   try {
     const draft = await mapOlxCourseToDraftCredential(
       actor.value.id,
@@ -375,6 +432,9 @@ export async function runOlxImport(
       { jobId, rawArchiveFileId, originalFilename, projectId: input.projectId ?? null },
     );
     if (!draft.ok) {
+      // The transaction rolled back: no content was created and the job row is still
+      // 'running'. Mark it failed on a fresh connection — this can never hide committed
+      // content because there is none.
       const reason = "Draft creation failed and was rolled back; no content was created.";
       const summary = {
         ...EMPTY_SUMMARY(originalFilename),
@@ -388,45 +448,16 @@ export async function runOlxImport(
       await rejectAudit("olx_import_failed", reason);
       return { ok: true, value: { jobId, status: "failed", credentialId: null, summary } };
     }
-
-    // 5) Snapshot publish-readiness (never publishes) and finish succeeded.
-    const readinessReport = await getPublishReadinessReport(actor.value.id, draft.value.credentialId);
-    const readiness = readinessReport.ok
-      ? {
-          ok: readinessReport.value.ok,
-          errorCount: Object.keys(readinessReport.value.errors).length,
-          structureErrorCount: readinessReport.value.structureErrors.length,
-          messages: [
-            ...Object.values(readinessReport.value.errors),
-            ...readinessReport.value.structureErrors.map((e) => e.message),
-          ].slice(0, 50),
-        }
-      : null;
-
-    const summary: OlxImportSummary = {
-      originalFilename,
-      rawArchiveFileId,
-      rawArchiveStored: true,
-      outputNodeId: draft.value.credentialId,
-      outputSlug: draft.value.slug,
-      course: {
-        id: plan.courseId,
-        org: plan.courseOrg,
-        run: plan.courseRunUrlName,
-        title: plan.courseTitle,
-      },
-      counts: plan.counts,
-      warnings: plan.warnings.slice(0, 50),
-      readiness,
-      rejectionReason: null,
-    };
-    await finishJob(jobId, "succeeded", summary, null);
-    return {
-      ok: true,
-      value: { jobId, status: "succeeded", credentialId: draft.value.credentialId, summary },
+    // SUCCESS — the draft, its audit row, the readiness snapshot and the succeeded job
+    // status all committed together. Nothing after this point may flip that job.
+    outcome = {
+      jobId,
+      status: "succeeded",
+      credentialId: draft.value.credentialId,
+      summary: draft.value.summary,
     };
   } catch {
-    // Any unexpected fault: the transaction already rolled back; record safely.
+    // The transaction threw and rolled back — no content exists. Record failed safely.
     const reason = "The import failed due to an internal error; no content was created.";
     const summary = {
       ...EMPTY_SUMMARY(originalFilename),
@@ -440,6 +471,18 @@ export async function runOlxImport(
   } finally {
     await extraction.cleanup();
   }
+
+  // Post-commit, NON-CRITICAL work. A failure here must NEVER convert the already-
+  // committed succeeded job into failed, nor delete the committed draft (D8-CX-003
+  // invariant #4). It is best-effort and swallowed.
+  if (hooks.afterCommit) {
+    try {
+      await hooks.afterCommit();
+    } catch {
+      // swallow: the import already succeeded atomically; the job stays succeeded.
+    }
+  }
+  return { ok: true, value: outcome };
 }
 
 // ---------------------------------------------------------------------------

@@ -7,18 +7,32 @@
 // DESIGN — validate entirely in memory, reject the WHOLE archive on any hostile
 // signal (never silently skip). The Day 4 smoke parser (lib/olx/parser.ts) reads
 // a tar in memory and *skips* bad entries; that is fine for a read-only smoke, but
-// an IMPORT that writes content must be stricter: a symlink/hardlink/traversal
-// entry rejects the archive outright, before a single byte is written anywhere.
+// an IMPORT that writes content must be stricter: any malformed header, ambiguous
+// Windows destination, colliding path, or special entry rejects the archive
+// outright, before a single byte is written anywhere.
 //
 // Layers:
 //   1. File-level: extension, non-empty, compressed-size cap, gzip magic bytes,
 //      advisory content-type.
 //   2. Decompression: gunzip with `maxOutputLength` = the uncompressed cap, so a
 //      zip-bomb throws instead of exhausting memory.
-//   3. Tar entries: every header inspected — count / per-entry-size / total-size
-//      caps; absolute / traversal / drive / UNC / backslash / NUL / control-char
-//      paths rejected; symlink / hardlink / device / fifo / any non-regular,
-//      non-directory type rejected; PAX `path` overrides re-validated.
+//   3. Tar structure (Day 8 remediation D8-CX-002 — strict):
+//        * every header's checksum is verified (checksum field treated as spaces);
+//        * numeric fields are parsed as STRICT octal (no partial parse, no overflow);
+//          GNU base-256 numerics are rejected as unsupported;
+//        * bodies + padding must fit exactly inside the buffer (no truncation);
+//        * a proper zero-block EOF is required and ALL bytes after it must be zero
+//          (rejects trailing data and a hidden second tar payload from a concatenated
+//          gzip member);
+//        * PAX/GNU metadata headers are checksum-validated; only `path` overrides are
+//          honoured, `size`/`linkpath` overrides are rejected as unsupported;
+//        * paths reject absolute/traversal/drive/UNC/backslash/NUL/control/scheme,
+//          plus (new) any colon (NTFS ADS), Windows reserved device names, and
+//          trailing dot/space segments;
+//        * a canonical destination registry rejects duplicate, case-folded-duplicate
+//          and file/directory-colliding destinations;
+//        * only regular files and directories pass; symlink/hardlink/device/fifo/etc
+//          are rejected.
 //
 // Both forward-slash and backslash path semantics are treated as hostile input.
 // Archive-provided links are never followed; nested archives are never recursed.
@@ -45,36 +59,61 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
+// Windows reserved device names (case-insensitive), matched on a segment's base name
+// (the part before the first dot) so `NUL`, `NUL.xml`, `COM1.anything` are all rejected.
+const WINDOWS_RESERVED = new Set([
+  "CON",
+  "PRN",
+  "AUX",
+  "NUL",
+  "CLOCK$",
+  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+]);
+
+/** Reject a single path segment that is unsafe on Windows or ambiguous cross-platform. */
+function assertSafeSegment(seg: string): void {
+  if (seg.length === 0) {
+    throw new OlxValidationError("unsafe_path", "empty path segment");
+  }
+  // Trailing dot or space: Windows silently strips these, so `a ` and `a` collide.
+  const last = seg.charCodeAt(seg.length - 1);
+  if (last === 0x2e /* . */ || last === 0x20 /* space */) {
+    throw new OlxValidationError("unsafe_path", "segment ends with a dot or space");
+  }
+  // Windows reserved device name (base name before the first dot, case-insensitive).
+  const base = seg.split(".")[0].toUpperCase();
+  if (WINDOWS_RESERVED.has(base)) {
+    throw new OlxValidationError("unsafe_path", `Windows reserved name "${seg}"`);
+  }
+}
+
 /**
  * Reduce and VALIDATE one archive-declared entry path. Throws `unsafe_path` for
- * anything that could escape an extraction root; returns a normalised, contained
- * forward-slash relative path otherwise. A trailing slash (directory) is kept off.
+ * anything that could escape an extraction root or be ambiguous on Windows; returns a
+ * normalised, contained forward-slash relative path otherwise.
  *
- * Every hostile class the brief enumerates is rejected here: absolute POSIX paths,
- * `..` traversal, Windows drive paths (`C:\`), drive-relative and UNC paths,
- * backslash traversal, NUL bytes and control characters.
+ * Rejects: absolute POSIX paths, `..` traversal, Windows drive paths (`C:\`),
+ * drive-relative/UNC paths, backslash traversal, NUL/control characters, scheme-like
+ * prefixes, ANY colon (NTFS alternate-data-stream `file:stream`, `name::$DATA`),
+ * Windows reserved device names, and trailing dot/space segments.
  */
 export function assertSafeArchivePath(rawName: string): string {
   if (typeof rawName !== "string" || rawName.length === 0) {
     throw new OlxValidationError("unsafe_path", "empty entry name");
   }
-  // NUL and other C0 control characters are never legitimate in a path.
   if (hasControlChar(rawName)) {
     throw new OlxValidationError("unsafe_path", "control character in path");
   }
-  // Backslashes are treated as hostile (Windows traversal), not normalised away.
   if (rawName.includes("\\")) {
     throw new OlxValidationError("unsafe_path", "backslash in path");
   }
-  // Windows drive path (C:\ or C:/) or drive-relative (C:foo).
-  if (/^[A-Za-z]:/.test(rawName)) {
-    throw new OlxValidationError("unsafe_path", "drive-letter path");
+  // Any colon is rejected: NTFS alternate data streams (`file.txt:payload`,
+  // `name::$DATA`), Windows drive letters (`C:`) and scheme-like prefixes all use it,
+  // and a colon is never valid in an OLX archive path.
+  if (rawName.includes(":")) {
+    throw new OlxValidationError("unsafe_path", "colon in path (drive/ADS/scheme)");
   }
-  // Any explicit scheme-like prefix ("file:", "http:") is not a valid archive path.
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawName)) {
-    throw new OlxValidationError("unsafe_path", "scheme-like path");
-  }
-  // Absolute POSIX path or UNC (leading // ).
   if (rawName.startsWith("/")) {
     throw new OlxValidationError("unsafe_path", "absolute path");
   }
@@ -88,7 +127,8 @@ export function assertSafeArchivePath(rawName: string): string {
     if (seg === "..") {
       throw new OlxValidationError("unsafe_path", "parent-directory traversal");
     }
-    // "." segments are harmless and dropped below.
+    if (seg === "." || seg.length === 0) continue; // dropped below
+    assertSafeSegment(seg);
   }
   const cleaned = segments.filter((s) => s !== "." && s.length > 0).join("/");
   if (cleaned.length === 0) {
@@ -98,10 +138,71 @@ export function assertSafeArchivePath(rawName: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Tar header helpers
+// Destination-collision registry
 // ---------------------------------------------------------------------------
 
-function readString(bytes: Uint8Array, start: number, len: number): string {
+/** Canonical key for collision detection: Unicode-normalised + case-folded. */
+function canonicalKey(path: string): string {
+  return path.normalize("NFC").toLowerCase();
+}
+
+/**
+ * Tracks every planned extraction destination and rejects ambiguous/colliding ones:
+ * exact duplicates, case-fold duplicates, Unicode-normalised duplicates, file/file,
+ * file/directory, directory/file, and a file used as the parent of another path.
+ */
+class DestinationRegistry {
+  private files = new Map<string, string>(); // canonical -> original
+  private dirs = new Set<string>();
+
+  private ancestors(canon: string): string[] {
+    const parts = canon.split("/");
+    const out: string[] = [];
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      out.push(acc);
+    }
+    return out;
+  }
+
+  addFile(path: string): void {
+    const canon = canonicalKey(path);
+    if (this.files.has(canon)) {
+      throw new OlxValidationError("unsafe_path", `duplicate destination "${path}"`);
+    }
+    if (this.dirs.has(canon)) {
+      throw new OlxValidationError("unsafe_path", `file collides with a directory "${path}"`);
+    }
+    for (const anc of this.ancestors(canon)) {
+      if (this.files.has(anc)) {
+        throw new OlxValidationError("unsafe_path", `a parent path is a file for "${path}"`);
+      }
+      this.dirs.add(anc);
+    }
+    this.files.set(canon, path);
+  }
+
+  addDir(path: string): void {
+    const canon = canonicalKey(path);
+    if (this.files.has(canon)) {
+      throw new OlxValidationError("unsafe_path", `directory collides with a file "${path}"`);
+    }
+    for (const anc of this.ancestors(canon)) {
+      if (this.files.has(anc)) {
+        throw new OlxValidationError("unsafe_path", `a parent path is a file for "${path}"`);
+      }
+      this.dirs.add(anc);
+    }
+    this.dirs.add(canon);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tar header helpers (strict)
+// ---------------------------------------------------------------------------
+
+function readCString(bytes: Uint8Array, start: number, len: number): string {
   let s = "";
   for (let i = start; i < start + len && i < bytes.length; i++) {
     const c = bytes[i];
@@ -111,29 +212,111 @@ function readString(bytes: Uint8Array, start: number, len: number): string {
   return s;
 }
 
-function readOctal(bytes: Uint8Array, start: number, len: number): number {
-  let s = "";
-  for (let i = start; i < start + len && i < bytes.length; i++) {
-    const c = bytes[i];
-    if (c === 0 || c === 0x20) continue;
-    s += String.fromCharCode(c);
+/**
+ * STRICT octal field parse. Rejects non-octal characters, trailing garbage, overflow
+ * and unsupported GNU base-256 encoding (high bit of the first byte). Empty (all
+ * NUL/space) parses as 0.
+ */
+function parseOctalStrict(bytes: Uint8Array, start: number, len: number, field: string): number {
+  const end = start + len;
+  // GNU base-256 numeric (high bit set) is not supported — reject rather than misread.
+  if ((bytes[start] & 0x80) !== 0) {
+    throw new OlxValidationError("malformed_tar", `${field}: unsupported base-256 numeric`);
   }
-  if (s.length === 0) return 0;
-  const n = parseInt(s, 8);
-  return Number.isFinite(n) ? n : NaN;
+  let i = start;
+  while (i < end && bytes[i] === 0x20) i++; // leading spaces
+  let digits = "";
+  while (i < end && bytes[i] !== 0 && bytes[i] !== 0x20) {
+    const c = bytes[i];
+    if (c < 0x30 || c > 0x37) {
+      throw new OlxValidationError("malformed_tar", `${field}: non-octal character`);
+    }
+    digits += String.fromCharCode(c);
+    i++;
+  }
+  // Everything after the value must be NUL or space padding.
+  while (i < end) {
+    if (bytes[i] !== 0 && bytes[i] !== 0x20) {
+      throw new OlxValidationError("malformed_tar", `${field}: trailing garbage`);
+    }
+    i++;
+  }
+  if (digits.length === 0) return 0;
+  const n = parseInt(digits, 8);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new OlxValidationError("malformed_tar", `${field}: value overflow`);
+  }
+  return n;
 }
 
-const NEWLINE = String.fromCharCode(10);
+const CHKSUM_START = 148;
+const CHKSUM_END = 156;
 
-/** Extract a `path=` override from a PAX extended-header record block, if present. */
-function paxPathOverride(content: Uint8Array): string | null {
-  // PAX records are "<len> <key>=<value>\n". We only care about `path`.
-  const text = Buffer.from(content).toString("utf8");
-  for (const line of text.split(NEWLINE)) {
-    const m = line.match(/^\d+ path=(.*)$/);
-    if (m) return m[1];
+/** Verify the tar header checksum (checksum field treated as ASCII spaces). */
+function verifyChecksum(header: Uint8Array): void {
+  const stored = parseOctalStrict(header, CHKSUM_START, 8, "checksum");
+  let unsigned = 0;
+  let signed = 0;
+  for (let i = 0; i < 512; i++) {
+    const b = i >= CHKSUM_START && i < CHKSUM_END ? 0x20 : header[i];
+    unsigned += b;
+    // Signed variant (older tars): interpret bytes as signed 8-bit.
+    signed += (b << 24) >> 24;
   }
-  return null;
+  if (stored !== unsigned && stored !== signed) {
+    throw new OlxValidationError("malformed_tar", "bad header checksum");
+  }
+}
+
+interface PaxResult {
+  path?: string;
+}
+
+/**
+ * Parse a PAX extended-header record block STRICTLY (length-prefixed records).
+ * Honours only `path`; rejects security-sensitive `size`/`linkpath` overrides as
+ * unsupported; ignores informational keys (mtime/atime/uid/gid/uname/gname/comment/…).
+ */
+function parsePaxRecords(content: Uint8Array): PaxResult {
+  const buf = Buffer.from(content);
+  const result: PaxResult = {};
+  let pos = 0;
+  while (pos < buf.length) {
+    // Trailing NUL padding (some writers pad) ends the records.
+    if (buf[pos] === 0) break;
+    let sp = pos;
+    while (sp < buf.length && buf[sp] !== 0x20) {
+      if (buf[sp] < 0x30 || buf[sp] > 0x39) {
+        throw new OlxValidationError("malformed_tar", "PAX record length not numeric");
+      }
+      sp++;
+    }
+    if (sp >= buf.length) {
+      throw new OlxValidationError("malformed_tar", "PAX record missing length separator");
+    }
+    const len = parseInt(buf.toString("ascii", pos, sp), 10);
+    if (!Number.isSafeInteger(len) || len <= 0 || pos + len > buf.length) {
+      throw new OlxValidationError("malformed_tar", "PAX record length out of range");
+    }
+    if (buf[pos + len - 1] !== 0x0a) {
+      throw new OlxValidationError("malformed_tar", "PAX record not newline-terminated");
+    }
+    const record = buf.toString("utf8", sp + 1, pos + len - 1); // between space and trailing \n
+    const eq = record.indexOf("=");
+    if (eq < 0) {
+      throw new OlxValidationError("malformed_tar", "PAX record has no key=value");
+    }
+    const key = record.slice(0, eq);
+    const value = record.slice(eq + 1);
+    if (key === "path") {
+      result.path = value;
+    } else if (key === "size" || key === "linkpath") {
+      throw new OlxValidationError("malformed_tar", `unsupported PAX override "${key}"`);
+    }
+    // other keys are informational and ignored.
+    pos += len;
+  }
+  return result;
 }
 
 // tar header typeflag byte values (ASCII): '0'=0x30, ' '=0x20, NUL=0, '5'=0x35.
@@ -144,6 +327,126 @@ const TF_DIR = 0x35; // '5'
 
 function isRegularTypeflag(tf: number): boolean {
   return tf === TF_NUL || tf === TF_SPACE || tf === TF_ZERO;
+}
+
+function isZeroBlock(header: Uint8Array): boolean {
+  for (let i = 0; i < header.length; i++) if (header[i] !== 0) return false;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Strict tar walk
+// ---------------------------------------------------------------------------
+
+function validateTar(tar: Uint8Array, limits: OlxArchiveLimits): SafeArchiveEntry[] {
+  const entries: SafeArchiveEntry[] = [];
+  const registry = new DestinationRegistry();
+  let total = 0;
+  let count = 0;
+  let offset = 0;
+  let pendingLongName: string | null = null;
+  let pendingPaxPath: string | null = null;
+  let sawEof = false;
+
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512);
+
+    if (isZeroBlock(header)) {
+      // EOF marker. Everything from here to the end must be zero padding — this is
+      // what rejects non-zero trailing data and a hidden second tar payload smuggled
+      // via a concatenated gzip member (gunzip concatenates members).
+      for (let p = offset; p < tar.length; p++) {
+        if (tar[p] !== 0) {
+          throw new OlxValidationError("malformed_tar", "non-zero data after end-of-archive");
+        }
+      }
+      sawEof = true;
+      offset = tar.length;
+      break;
+    }
+
+    // Strict header validation BEFORE trusting any field.
+    verifyChecksum(header);
+    const size = parseOctalStrict(header, 124, 12, "size");
+    const tfByte = header[156];
+    const rawName = readCString(header, 0, 100);
+    const prefix = readCString(header, 345, 155);
+    offset += 512;
+
+    // Body + padding must fit exactly — no truncated bodies, no missing padding.
+    const padded = Math.ceil(size / 512) * 512;
+    if (offset + padded > tar.length) {
+      throw new OlxValidationError("malformed_tar", "truncated entry body or padding");
+    }
+    const content = tar.subarray(offset, offset + size);
+    offset += padded;
+
+    const tfChar = tfByte === TF_NUL ? "0" : String.fromCharCode(tfByte);
+
+    // GNU long name / long link — content is the name/linkname of the NEXT entry.
+    if (tfChar === "L") {
+      pendingLongName = readCString(content, 0, content.length);
+      continue;
+    }
+    if (tfChar === "K") {
+      // long link target only precedes a link entry, which we reject anyway.
+      continue;
+    }
+    // PAX extended/global headers — may override the next entry's path (only).
+    if (tfChar === "x" || tfChar === "g") {
+      const pax = parsePaxRecords(content);
+      if (pax.path !== undefined) pendingPaxPath = pax.path;
+      continue;
+    }
+
+    // Only regular files and directories may pass.
+    const isDir = tfByte === TF_DIR;
+    if (!isRegularTypeflag(tfByte) && !isDir) {
+      pendingLongName = null;
+      pendingPaxPath = null;
+      throw new OlxValidationError(
+        "unsafe_entry_type",
+        `tar type '${tfChar}' at ${rawName || "(unnamed)"}`,
+      );
+    }
+
+    // Effective name: PAX path override > GNU long name > USTAR prefix+name.
+    const effectiveRaw = pendingPaxPath ?? pendingLongName ?? (prefix ? `${prefix}/${rawName}` : rawName);
+    pendingLongName = null;
+    pendingPaxPath = null;
+
+    const safePath = assertSafeArchivePath(effectiveRaw);
+
+    if (isDir) {
+      registry.addDir(safePath);
+      continue;
+    }
+    registry.addFile(safePath);
+
+    if (size > limits.maxEntryBytes) {
+      throw new OlxValidationError("entry_too_large", safePath);
+    }
+    count += 1;
+    if (count > limits.maxEntries) {
+      throw new OlxValidationError("too_many_entries");
+    }
+    total += size;
+    if (total > limits.maxUncompressedBytes) {
+      throw new OlxValidationError("uncompressed_too_large");
+    }
+
+    entries.push({ path: safePath, bytes: content.slice() });
+  }
+
+  // A well-formed tar ends with a zero-block marker. If the loop exited without one
+  // (ran off the end, or a sub-512 partial trailer remains), the archive is malformed.
+  if (!sawEof) {
+    throw new OlxValidationError("malformed_tar", "missing end-of-archive marker or trailing partial header");
+  }
+  if (entries.length === 0) {
+    throw new OlxValidationError("empty_archive");
+  }
+  return entries;
 }
 
 // ---------------------------------------------------------------------------
@@ -201,101 +504,13 @@ export function validateArchiveBytes(
       throw new OlxValidationError("uncompressed_too_large");
     }
 
-    // --- Tar entries ------------------------------------------------------
-    const entries: SafeArchiveEntry[] = [];
-    let total = 0;
-    let count = 0;
-    let offset = 0;
-    let longName: string | null = null;
-    let paxName: string | null = null;
-
-    while (offset + 512 <= tar.length) {
-      const header = tar.subarray(offset, offset + 512);
-      // A zero block marks end-of-archive.
-      if (header.every((b) => b === 0)) break;
-
-      const rawName = readString(header, 0, 100);
-      const prefix = readString(header, 345, 155);
-      const size = readOctal(header, 124, 12);
-      const tfByte = header[156];
-      offset += 512;
-
-      if (!Number.isFinite(size) || size < 0) {
-        throw new OlxValidationError("malformed_tar", "bad size field");
-      }
-      // The declared body must fit inside the decompressed buffer.
-      if (offset + size > tar.length + 511) {
-        throw new OlxValidationError("malformed_tar", "entry body overruns archive");
-      }
-
-      const content = tar.subarray(offset, offset + size);
-      offset += Math.ceil(size / 512) * 512;
-
-      const tfChar = tfByte === TF_NUL ? "0" : String.fromCharCode(tfByte);
-
-      // GNU long name / long link: content is the name/linkname of the NEXT entry.
-      if (tfChar === "L") {
-        // readString stops at the first NUL, so no trailing padding survives.
-        longName = readString(content, 0, content.length);
-        continue;
-      }
-      if (tfChar === "K") {
-        // long link target — only precedes a link entry, which we reject anyway.
-        continue;
-      }
-      // PAX extended headers: may override the next entry's path.
-      if (tfChar === "x" || tfChar === "g") {
-        paxName = paxPathOverride(content);
-        continue;
-      }
-
-      // Any non-regular, non-directory entry is hostile for an import: symlink '2',
-      // hardlink '1', char '3', block '4', fifo '6', contiguous '7', etc.
-      const isDir = tfByte === TF_DIR;
-      if (!isRegularTypeflag(tfByte) && !isDir) {
-        longName = null;
-        paxName = null;
-        throw new OlxValidationError(
-          "unsafe_entry_type",
-          `tar type '${tfChar}' at ${rawName || "(unnamed)"}`,
-        );
-      }
-
-      // Resolve the effective name (PAX override > GNU longname > prefix+name) and
-      // validate it. A hostile name rejects the whole archive.
-      const effectiveRaw = paxName ?? longName ?? (prefix ? `${prefix}/${rawName}` : rawName);
-      longName = null;
-      paxName = null;
-
-      const safePath = assertSafeArchivePath(effectiveRaw);
-
-      // Directories carry no bytes and are not stored; the path check above still ran.
-      if (isDir) continue;
-
-      // Per-entry + count + total caps (belt-and-braces with the gunzip cap).
-      if (size > limits.maxEntryBytes) {
-        throw new OlxValidationError("entry_too_large", safePath);
-      }
-      count += 1;
-      if (count > limits.maxEntries) {
-        throw new OlxValidationError("too_many_entries");
-      }
-      total += size;
-      if (total > limits.maxUncompressedBytes) {
-        throw new OlxValidationError("uncompressed_too_large");
-      }
-
-      entries.push({ path: safePath, bytes: content.slice() });
-    }
-
-    if (entries.length === 0) {
-      throw new OlxValidationError("empty_archive");
-    }
+    // --- Tar structure (strict, reject-before-extract) --------------------
+    const entries = validateTar(tar, limits);
 
     return {
       ok: true,
       entries,
-      totalUncompressedBytes: total,
+      totalUncompressedBytes: entries.reduce((n, e) => n + e.bytes.byteLength, 0),
       entryCount: entries.length,
     };
   } catch (err) {

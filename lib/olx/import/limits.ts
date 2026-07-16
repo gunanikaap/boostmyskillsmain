@@ -11,6 +11,11 @@
 // lib/storage/filePolicy.ts: storage bounds what may be persisted; these bound
 // what the synchronous Day 8 runner will decompress and parse.
 
+import {
+  DEFAULT_MAX_COMPRESSED_BYTES,
+  resolveMaxCompressedBytes,
+} from "./uploadBodyLimit.mjs";
+
 const MB = 1024 * 1024;
 
 /** Read a positive-integer byte/count limit from env, falling back to a default. */
@@ -36,7 +41,8 @@ export interface OlxArchiveLimits {
 }
 
 export const DEFAULT_OLX_ARCHIVE_LIMITS: OlxArchiveLimits = {
-  maxCompressedBytes: 100 * MB,
+  // Single source of truth shared with next.config.mjs's Server Action body limit.
+  maxCompressedBytes: DEFAULT_MAX_COMPRESSED_BYTES,
   maxUncompressedBytes: 500 * MB,
   maxEntryBytes: 25 * MB,
   maxEntries: 10_000,
@@ -50,9 +56,9 @@ export function resolveOlxArchiveLimits(
   overrides: Partial<OlxArchiveLimits> = {},
 ): OlxArchiveLimits {
   return {
-    maxCompressedBytes:
-      overrides.maxCompressedBytes ??
-      readLimit("OLX_MAX_COMPRESSED_BYTES", DEFAULT_OLX_ARCHIVE_LIMITS.maxCompressedBytes),
+    // Shares OLX_MAX_COMPRESSED_BYTES + default with the Server Action body limit, so the
+    // framework request cap and the application cap can never silently disagree.
+    maxCompressedBytes: overrides.maxCompressedBytes ?? resolveMaxCompressedBytes(),
     maxUncompressedBytes:
       overrides.maxUncompressedBytes ??
       readLimit("OLX_MAX_UNCOMPRESSED_BYTES", DEFAULT_OLX_ARCHIVE_LIMITS.maxUncompressedBytes),

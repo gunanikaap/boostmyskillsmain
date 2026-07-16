@@ -100,3 +100,47 @@ imported, synchronous local runner (size/entry capped).
 No OLX **export**, no XBlock runtime, no modulestore, no LMS/CMS split, no migration dry-run, no
 learner migration, no Redis/broker queue, no new Open edX tables, no Day 9+ work were added. No secrets
 were committed or printed. Publication remains manual (Day 6 flow); nothing is auto-published.
+
+---
+
+# ADDENDUM — Remediation after Codex NO-GO (2026-07-16)
+
+The independent Codex review of the original Day 8 commit returned **NO-GO**
+(`day8_codex_review.md`). The blocking findings were remediated in a **new commit** on the same branch.
+
+- The **original** Day 8 commit `c27c2c4` and the annotated tag `day8-olx-safe-import-review` remain
+  **historical and unchanged** (not amended, moved, or recreated). The historical report above is
+  preserved as-is.
+- Remediation details: `day8_remediation_after_codex.md`.
+- **D8-CX-001** (upload capacity): Server Action `bodySizeLimit` configured from a shared source
+  (compressed cap + 16 MB bounded overhead → "116mb"); UI advertises the enforced cap; validator still
+  rejects over-cap. Proven at the **request level** — an ~11 MB MC36 upload crosses the real admin HTTP
+  Server Action boundary (HTTP 303, not 413), imports as draft+hidden with the original counts;
+  anonymous/learner denied; malformed rejected.
+- **D8-CX-002** (tar hardening): checksums, strict octal, base-256 rejection, truncation/padding, EOF +
+  trailing-data (incl. concatenated-gzip payloads), NTFS ADS, Windows reserved names, trailing
+  dot/space, and destination-collision detection — with PAX/GNU overrides receiving the same checks.
+- **D8-CX-003** (consistency): draft creation + readiness snapshot + job finalization are now one
+  atomic transaction; a post-commit non-critical failure can no longer flip a committed succeeded job.
+- **D8-CX-004** (docs): governing plan docs remain external at `D:\boostmyskillsmain\docs` (not copied).
+
+## Phase 8 — remediation test matrix (real results)
+
+- `npm.cmd run typecheck` → **exit 0**
+- `npm.cmd run lint` → **exit 0** (0 warnings)
+- `npm.cmd run build` → **exit 0** (Server Action `bodySizeLimit` applied; 4 `/admin/imports/*` routes)
+- `npm.cmd run verify:all` → **exit 0** — all Days 1–7 suites + existing Day 8 suites, **plus** the new
+  remediation suites: `test:olx-hardening` **43**, `test:olx-upload-limit` **18**,
+  `itest:olx-consistency` **19** (and existing `test:olx-safety` 42, `test:olx-course` 41,
+  `itest:olx-import` 61).
+- `npm.cmd run olx:smoke` → **exit 0** (MC03/MC10/MC36 Day 4 smoke unaffected).
+- Request-level: `BASE_URL=http://localhost:3111 npm run test:olx-http` → **14/14 PASSED** against a
+  running `next dev` server (needs a server, so intentionally NOT in `verify:all`).
+
+## Cleanup & scope
+
+All review-created jobs/credentials/files/users deleted; orphaned `.local-storage` blobs removed; DB
+verified with **0** OLX jobs/nodes/files/test-users. No dependency added (lockfile unchanged), no
+migration, no Open edX tables, no secrets. **Day 9 was not started.**
+
+**Status:** Day 8 remediation complete and ready for Codex re-review. Day 9 has not started.
