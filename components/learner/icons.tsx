@@ -18,6 +18,23 @@ export function ChevronDown({ size = 16, className }: IconProps) {
   );
 }
 
+/** Generic user glyph for the signed-in header chip. The live res4city theme uses a
+ *  User.png here; this is the same idea drawn inline, consistent with every other
+ *  icon in this file (no icon package, no copied theme asset). */
+export function UserIcon({ size = 18, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <circle cx="12" cy="8" r="3.6" stroke="currentColor" strokeWidth="2" />
+      <path
+        d="M4.8 19.2a7.2 7.2 0 0 1 14.4 0"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function InfoIcon({ size = 18, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>

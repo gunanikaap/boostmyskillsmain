@@ -24,15 +24,21 @@ export const metadata: Metadata = {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  // Resolve auth server-side so the header only shows learner-only links (e.g.
-  // "My learning") when someone is actually signed in.
+  // Resolve auth server-side (never from a client cookie) so the header shows the
+  // right thing for the right person: learner-only links ("My learning"), the admin
+  // link, and "Register for free" / "Sign in" only for signed-out visitors.
   const user = await getCurrentUser();
+
+  // Pass ONLY what the header renders. The id and provider stay on the server.
+  const headerUser = user
+    ? { name: user.displayName?.trim() || user.email, isAdmin: user.role === "admin" }
+    : null;
 
   return (
     <html lang="en" className={urbanist.variable}>
       <body>
         <HeaderCourseProvider>
-          <SiteHeader isAuthenticated={user !== null} />
+          <SiteHeader user={headerUser} />
           <main>{children}</main>
           <SiteFooter />
         </HeaderCourseProvider>

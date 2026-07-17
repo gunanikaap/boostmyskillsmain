@@ -5,8 +5,10 @@ import { notFound } from "next/navigation";
 import { getPublishedCredentialBySlug } from "@/lib/db/content";
 import { getCurrentUser } from "@/lib/auth/getCurrentUser";
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
+import { getCredentialProgressState } from "@/lib/progress/progress";
+import { COURSE_CTA_LABEL, courseCtaNote, courseCtaState } from "@/lib/progress/courseCta";
 import { SetHeaderCourse } from "@/components/learner/HeaderCourse";
-import { enrolInCredentialAction } from "./actions";
+import { enrolInCredentialAction, unenrolFromCredentialAction } from "./actions";
 import {
   ArrowRight,
   InfoIcon,
@@ -56,6 +58,13 @@ export default async function CourseDetailPage({
   const enrolled = user ? await isUserEnrolledInCredential(user.id, course.id) : false;
   const enrolFeedback = (await searchParams).enrol;
 
+  // Only an enrolled learner has progress worth a rollup, and the rollup walks the tree —
+  // so it is not run for visitors or for the not-enrolled.
+  const progress =
+    user && enrolled ? await getCredentialProgressState(user.id, course.id) : null;
+  const ctaState = progress ? courseCtaState(progress) : "not_started";
+  const ctaNote = progress ? courseCtaNote(ctaState, progress) : null;
+
   const codeLabel = [course.code, course.project_code].filter(Boolean).join(" | ");
   const byline = course.subtitle
     ? course.subtitle
@@ -84,21 +93,70 @@ export default async function CourseDetailPage({
             {byline ? <div className="course_by_university">{byline}</div> : null}
             <div className="course_main_cta">
               {enrolled ? (
-                <span
-                  className="course_not_enrolle_btn"
-                  data-state="enrolled"
-                  aria-live="polite"
-                >
-                  You&rsquo;re enrolled
-                  <Link href={`/learn/${course.slug}`} className="cta-secondary-link">
-                    Continue course
-                    <ArrowRight size={16} />
-                  </Link>
-                  <Link href="/account/learning" className="cta-secondary-link">
-                    Go to My learning
-                    <ArrowRight size={16} />
-                  </Link>
-                </span>
+                // Two real controls, not links buried inside a pill: the primary continues
+                // the learner's actual place in THIS course, the ghost takes them to all of
+                // their courses. The label is derived, so an enrolled learner who has never
+                // opened a unit is told to Start, not to Continue.
+                <div className="course-cta-group">
+                  <div className="course-cta-actions">
+                    <Link href={`/learn/${course.slug}`} className="course_not_enrolle_btn">
+                      {COURSE_CTA_LABEL[ctaState]}
+                      <ArrowRight size={16} />
+                    </Link>
+                    <Link
+                      href="/account/learning"
+                      className="course_not_enrolle_btn course_cta_ghost"
+                    >
+                      My learning
+                      <ArrowRight size={16} />
+                    </Link>
+                  </div>
+                  <p className="course-cta-meta" aria-live="polite">
+                    <span className="course-cta-chip">
+                      {ctaState === "completed" ? "Completed" : "Enrolled"}
+                    </span>
+                    {ctaNote ? <span className="course-cta-note">{ctaNote}</span> : null}
+                  </p>
+
+                  {/* Two-step confirmation, mirroring the micro-programme page. A <details>
+                      rather than window.confirm() so it needs no client JavaScript, and the
+                      panel says what actually happens BEFORE the button — "unenrol" alone
+                      does not tell a learner whether they are about to lose their work. */}
+                  <details className="unenrol">
+                    <summary className="unenrol-trigger">Unenrol from this micro-credential</summary>
+                    <div className="unenrol-panel">
+                      <p className="unenrol-title">Unenrol from {course.title}?</p>
+                      <ul className="unenrol-facts">
+                        <li>
+                          <strong>Your progress is kept.</strong>{" "}
+                          {progress && progress.completed > 0
+                            ? `Your ${progress.completed} completed unit${progress.completed === 1 ? "" : "s"} stay${progress.completed === 1 ? "s" : ""} recorded.`
+                            : "Nothing you have done is erased."}
+                        </li>
+                        <li>
+                          Any certificate you have already earned stays yours and stays in My
+                          certificates.
+                        </li>
+                        <li>
+                          This micro-credential is removed from My learning. You can enrol again at
+                          any time and pick up exactly where you left off.
+                        </li>
+                      </ul>
+                      <div className="unenrol-actions">
+                        <form action={unenrolFromCredentialAction}>
+                          <input type="hidden" name="slug" value={course.slug} />
+                          <button type="submit" className="pill pill-danger">
+                            Yes, unenrol
+                          </button>
+                        </form>
+                        {/* Reloading the page closes the panel — a JS-free Cancel. */}
+                        <Link href={`/courses/${course.slug}`} className="pill pill-ghost">
+                          Cancel
+                        </Link>
+                      </div>
+                    </div>
+                  </details>
+                </div>
               ) : user ? (
                 <form action={enrolInCredentialAction}>
                   <input type="hidden" name="slug" value={course.slug} />
@@ -120,6 +178,14 @@ export default async function CourseDetailPage({
               {enrolFeedback === "error" ? (
                 <p className="cta-feedback" role="alert">
                   Sorry, we couldn&rsquo;t complete that just now. Please try again.
+                </p>
+              ) : null}
+              {/* Leaving otherwise looks like nothing happened: the CTA quietly flips back to
+                  "Register for free" with no acknowledgement, which reads as a bug. */}
+              {enrolFeedback === "left" ? (
+                <p className="cta-left" role="status">
+                  You&rsquo;ve unenrolled from this micro-credential. Your progress and any
+                  certificate you earned are kept — enrol again whenever you like.
                 </p>
               ) : null}
               {/* Social share placeholders (no behaviour on Day 1). */}

@@ -23,6 +23,11 @@ import {
 } from "@/lib/redirects/redirectRepository";
 import { buildRedirectPlan, applyRedirectPlan } from "@/lib/redirects/redirectImporter";
 import { resolveRedirect } from "@/lib/redirects/resolveRedirect";
+import {
+  LEGACY_COURSE_URLS,
+  TEST_COURSE_KEY,
+  legacyCourseAboutPath,
+} from "@/lib/redirects/redirectCatalogue";
 
 const tag = randomUUID().slice(0, 8);
 const SRC = `/zz-day9-itest-${tag}`;
@@ -168,7 +173,53 @@ async function main(): Promise<void> {
       const after = await countRedirects();
       check("planning wrote nothing", before === after);
       check("plan contains planned entries", plan.planned.length > 0);
-      check("plan reports the 80 course URLs it refuses to guess", plan.unresolved.filter((u) => u.category === "course_about").length === 80);
+
+      // -----------------------------------------------------------------------------
+      // This USED TO assert `unresolved course_about === 80` — the whole catalogue, on the
+      // basis that no content matched any audit course title yet (blocker B4). That number
+      // was never a property of the planner: it was a property of the DATABASE at the time,
+      // and it silently encoded "no credential is titled like any of the 80". The moment a
+      // real OLX import created a credential titled "Renewable Energy Communities in
+      // Cities", the planner CORRECTLY resolved that URL, the count became 79, and a green
+      // test went red for doing the right thing.
+      //
+      // What actually matters — and what B4 was really protecting — is asserted instead:
+      // every legacy course URL is accounted for, none is guessed, and the ones we refuse
+      // to map say why. Those hold no matter what content exists.
+      const plannedCourses = plan.planned.filter((p) => p.category === "course_about");
+      const unresolvedCourses = plan.unresolved.filter((u) => u.category === "course_about");
+
+      check(
+        `every legacy course URL is accounted for — ${plannedCourses.length} planned + ${unresolvedCourses.length} unresolved = ${LEGACY_COURSE_URLS.length}, none silently dropped`,
+        plannedCourses.length + unresolvedCourses.length === LEGACY_COURSE_URLS.length,
+      );
+      check(
+        "no course URL is both planned and unresolved",
+        plannedCourses.every((p) => !unresolvedCourses.some((u) => u.source === p.source)),
+      );
+      check(
+        "every refusal explains itself (blocker B4/B6 stays visible, never a silent skip)",
+        unresolvedCourses.every((u) => Boolean(u.reason) && Boolean(u.detail)),
+      );
+      // The dummy course is refused on the audit's say-so, not on what content exists, so
+      // this one IS content-independent and must never resolve.
+      check(
+        "the audit's test/dummy course is never preserved (blocker B6)",
+        unresolvedCourses.some(
+          // The planner stores the source verbatim from legacyCourseAboutPath — no
+          // percent-encoding — so compare against that exact builder, not an encoded key.
+          (u) => u.source === legacyCourseAboutPath(TEST_COURSE_KEY) && u.reason === "decision_required",
+        ),
+      );
+      // "Refuses to guess" in its true form: a planned course target is only ever a
+      // credential that is visible RIGHT NOW and whose title matched exactly.
+      {
+        const visibleSlugs = new Set((await listVisibleCredentials()).map((c) => c.slug));
+        check(
+          "every planned course URL targets a currently-visible credential (nothing is guessed)",
+          plannedCourses.every((p) => visibleSlugs.has(p.target.replace("/courses/", ""))),
+        );
+      }
       check(
         "no planned target points at a draft/hidden fixture",
         plan.planned.every((p) => !p.target.includes(`c-draft-${tag}`) && !p.target.includes(`c-hid-${tag}`) && !p.target.includes(`c-orph-${tag}`)),

@@ -39,6 +39,7 @@ import type {
 } from "./types";
 
 const TITLE_MAX = 200;
+const DESCRIPTION_MAX = 2000;
 const HTML_MAX = 100_000;
 const PROMPT_MAX = 2000;
 const OPTION_TEXT_MAX = 500;
@@ -59,11 +60,38 @@ export interface ValidationResult {
 /** A validated unit payload, ready to be merged into content_nodes.metadata. */
 export interface UnitMetadata {
   unit_type: UnitType;
-  video?: { provider: "youtube"; youtube_id: string; title: string | null };
+  video?: {
+    provider: "youtube";
+    youtube_id: string;
+    title: string | null;
+    /** Optional plain-text note shown above the player. Null when not authored. */
+    description: string | null;
+  };
   reading?: { title: string | null; html: string; assets: never[] };
+  /**
+   * PDF unit. Only the `files` row id is stored — never a URL and never a storage key,
+   * so the bytes can only be reached through the enrolment-checked serving route
+   * (app/learn/[credentialSlug]/[unitId]/pdf). The filename is display text only.
+   */
+  pdf?: {
+    file_id: string;
+    filename: string | null;
+    byte_size: number | null;
+    /** Optional plain-text note shown above the document. Null when not authored. */
+    description: string | null;
+  };
   mcq?: {
     pass_mark: number;
     attempt_limit: number;
+    /**
+     * Whether this quiz counts toward the credential's certificate.
+     *
+     * DEFAULT TRUE — the Day 5 rule already treats every visible MCQ as required, so
+     * defaulting to true keeps every existing credential's eligibility EXACTLY as it was.
+     * Setting it false makes the quiz practice-only: it is excluded from the required set
+     * and from the average that is compared against the pass mark.
+     */
+    counts_toward_certificate: boolean;
     questions: Array<{
       id: string;
       prompt: string;
@@ -317,6 +345,51 @@ export function validateMcqUnitPayload(
 }
 
 /**
+ * Optional plain-text description for a video / PDF unit.
+ *
+ * Returns null for "not authored" so an empty box never stores an empty string, and the
+ * player has one thing to check. Deliberately NOT HTML: React escapes a text node, so
+ * this field carries no XSS surface. Rich content belongs in a Reading unit, which has a
+ * sanitiser for exactly that.
+ */
+export function validateUnitDescription(
+  value: unknown,
+): { ok: true; description: string | null } | { ok: false; error: string } {
+  const description = text(value);
+  if (description.length === 0) return { ok: true, description: null };
+  if (description.length > DESCRIPTION_MAX) {
+    return { ok: false, error: `The description must be ${DESCRIPTION_MAX} characters or fewer.` };
+  }
+  return { ok: true, description };
+}
+
+/**
+ * PDF. The unit stores a `files` row id, NOT a URL or a storage key: the bytes are private
+ * and may only be reached through the enrolment-checked serving route. Accepting a URL
+ * here would let an admin point a learner at an arbitrary host, and accepting a storage
+ * key would leak the private object layout into content metadata.
+ */
+export function validatePdfUnitPayload(
+  input: Pick<UnitInput, "pdfFileId" | "pdfFilename" | "pdfByteSize">,
+): { ok: true; fileId: string; filename: string | null; byteSize: number | null } | { ok: false; error: string } {
+  const fileId = text(input.pdfFileId);
+  if (fileId.length === 0) {
+    return { ok: false, error: "Upload a PDF for this unit." };
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fileId)) {
+    return { ok: false, error: "That PDF reference is not valid." };
+  }
+  const filename = text(input.pdfFilename);
+  const size = Number(input.pdfByteSize);
+  return {
+    ok: true,
+    fileId,
+    filename: filename.length > 0 ? filename.slice(0, TITLE_MAX) : null,
+    byteSize: Number.isFinite(size) && size > 0 ? Math.floor(size) : null,
+  };
+}
+
+/**
  * Validate a unit and BUILD its metadata payload in one pass, so a valid unit and the
  * exact bytes written to the database can never disagree.
  */
@@ -327,9 +400,30 @@ export function validateUnitPayload(
   if (!title.ok) return { ok: false, error: title.error! };
 
   if (!isUnitType(input.unitType)) {
-    return { ok: false, error: "Choose a unit type: Video, Reading or MCQ." };
+    return { ok: false, error: "Choose a unit type: Video, Reading, PDF or MCQ." };
   }
   const unitTitle = text(input.title);
+
+  // Shared by the video and pdf branches below.
+  const describe = validateUnitDescription(input.description);
+  if (!describe.ok) return describe;
+
+  if (input.unitType === "pdf") {
+    const pdf = validatePdfUnitPayload(input);
+    if (!pdf.ok) return pdf;
+    return {
+      ok: true,
+      metadata: {
+        unit_type: "pdf",
+        pdf: {
+          file_id: pdf.fileId,
+          filename: pdf.filename,
+          byte_size: pdf.byteSize,
+          description: describe.description,
+        },
+      },
+    };
+  }
 
   if (input.unitType === "video") {
     const video = validateVideoUnitPayload(input);
@@ -338,7 +432,12 @@ export function validateUnitPayload(
       ok: true,
       metadata: {
         unit_type: "video",
-        video: { provider: "youtube", youtube_id: video.youtubeId, title: unitTitle },
+        video: {
+          provider: "youtube",
+          youtube_id: video.youtubeId,
+          title: unitTitle,
+          description: describe.description,
+        },
       },
     };
   }
@@ -366,6 +465,9 @@ export function validateUnitPayload(
       mcq: {
         pass_mark: mcq.passMark,
         attempt_limit: mcq.attemptLimit,
+        // Defaults to TRUE when the author says nothing, so every credential written
+        // before this flag existed keeps the exact eligibility it already had.
+        counts_toward_certificate: input.countsTowardCertificate !== false,
         questions: mcq.questions.map((q) => ({
           id: text(q.id),
           prompt: text(q.prompt),
@@ -388,7 +490,7 @@ export function validateStoredUnitMetadata(metadata: unknown): ValidationResult 
   const meta = (metadata && typeof metadata === "object" ? metadata : {}) as Record<string, unknown>;
   const unitType = meta.unit_type;
   if (!isUnitType(unitType)) {
-    return { ok: false, error: "This unit has no valid type (Video, Reading or MCQ)." };
+    return { ok: false, error: "This unit has no valid type (Video, Reading, PDF or MCQ)." };
   }
 
   if (unitType === "video") {
@@ -403,6 +505,14 @@ export function validateStoredUnitMetadata(metadata: unknown): ValidationResult 
   if (unitType === "reading") {
     const reading = (meta.reading ?? {}) as Record<string, unknown>;
     return validateReadingUnitPayload({ html: typeof reading.html === "string" ? reading.html : "" });
+  }
+
+  if (unitType === "pdf") {
+    const pdf = (meta.pdf ?? {}) as Record<string, unknown>;
+    const check = validatePdfUnitPayload({
+      pdfFileId: typeof pdf.file_id === "string" ? pdf.file_id : "",
+    });
+    return check.ok ? { ok: true } : { ok: false, error: check.error };
   }
 
   const mcq = (meta.mcq ?? {}) as Record<string, unknown>;

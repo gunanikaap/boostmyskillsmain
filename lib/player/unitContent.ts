@@ -16,6 +16,7 @@ import {
   type McqContentSafe,
   type McqOption,
   type McqQuestion,
+  type PdfContent,
   type PlayerUnitType,
   type ReadingAsset,
   type ReadingContent,
@@ -34,8 +35,29 @@ function asString(v: unknown): string | null {
 export function readUnitType(metadata: unknown): PlayerUnitType {
   const meta = asObject(metadata);
   const t = asString(meta?.unit_type);
-  if (t === "reading" || t === "video" || t === "mcq") return t;
+  if (t === "reading" || t === "video" || t === "mcq" || t === "pdf") return t;
   return "unknown";
+}
+
+// --- PDF -----------------------------------------------------------------
+/**
+ * A PDF unit's stored reference. Deliberately returns only the `files` row id and
+ * display text — never a URL or a storage key, because the bytes are private and must be
+ * fetched through the enrolment-checked route rather than linked directly.
+ */
+export function readPdfContent(metadata: unknown): PdfContent | null {
+  const meta = asObject(metadata);
+  const p = asObject(meta?.pdf);
+  if (!p) return null;
+  const fileId = asString(p.file_id);
+  if (!fileId) return null;
+  const size = Number(p.byte_size);
+  return {
+    fileId,
+    filename: asString(p.filename),
+    byteSize: Number.isFinite(size) && size > 0 ? Math.floor(size) : null,
+    description: asString(p.description),
+  };
 }
 
 // --- Reading -------------------------------------------------------------
@@ -70,6 +92,7 @@ export function readVideoContent(metadata: unknown): VideoContent | null {
     provider: "youtube",
     youtubeRef: asString(v.youtube_id) ?? asString(v.youtube) ?? "",
     title: asString(v.title),
+    description: asString(v.description),
   };
 }
 
@@ -120,7 +143,11 @@ export function readMcqContent(metadata: unknown): McqContent | null {
       ? Math.floor(attemptLimitRaw)
       : DEFAULT_ATTEMPT_LIMIT;
 
-  return { passMark, attemptLimit, questions };
+  // Defaults to TRUE: only an explicit `false` makes a quiz practice-only, so every
+  // credential authored before this flag existed keeps its current eligibility.
+  const countsTowardCertificate = m.counts_toward_certificate !== false;
+
+  return { passMark, attemptLimit, countsTowardCertificate, questions };
 }
 
 /** Strip the answer key -> the ONLY MCQ shape allowed to reach the client. */

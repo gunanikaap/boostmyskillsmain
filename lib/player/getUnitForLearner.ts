@@ -18,6 +18,7 @@ import { assertExactUnitPathInCredential } from "@/lib/content/hierarchyIntegrit
 import { isUserEnrolledInCredential } from "@/lib/enrollments/getEnrollments";
 import {
   readMcqContent,
+  readPdfContent,
   readReadingContent,
   readVideoContent,
   readUnitType,
@@ -25,6 +26,7 @@ import {
 } from "./unitContent";
 import type {
   McqContentSafe,
+  PdfContent,
   PlayerUnitType,
   ReadingContent,
   VideoContent,
@@ -53,6 +55,8 @@ export interface LearnerUnit {
   unitType: PlayerUnitType;
   reading: ReadingContent | null;
   video: VideoContent | null;
+  /** PDF reference — a `files` row id only, never a URL or storage key. */
+  pdf: PdfContent | null;
   /** LEARNER-SAFE MCQ (no answer key) — the only MCQ shape that leaves the server. */
   mcq: McqContentSafe | null;
 }
@@ -144,6 +148,7 @@ export async function getUnitForLearner(
       unitType,
       reading: unitType === "reading" ? readReadingContent(row.metadata) : null,
       video: unitType === "video" ? readVideoContent(row.metadata) : null,
+      pdf: unitType === "pdf" ? readPdfContent(row.metadata) : null,
       mcq: mcqServer ? toLearnerSafeMcq(mcqServer) : null,
     },
   };

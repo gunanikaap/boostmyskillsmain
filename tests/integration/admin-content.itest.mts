@@ -239,6 +239,41 @@ async function main(): Promise<void> {
     const fetched = await getAdminProject(adminId, project.id);
     check("admin can read the Project back", fetched.ok && fetched.value.id === project.id);
 
+    // The Project form no longer collects an Organisation, so the update action omits the
+    // field. An omitted organisation must mean "leave it alone" — if it meant "clear it",
+    // every save from the form would silently erase a value the admin was never shown.
+    const omitted = await updateProject(adminId, project.id, {
+      title: `IT Admin Project ${tag} v3`,
+      summary: "Edited without an organisation field.",
+    });
+    check(
+      "updating a Project WITHOUT organisation preserves the stored value",
+      omitted.ok && omitted.value.organisation === "Res4City",
+    );
+    check("that update still applied its other fields", omitted.ok && omitted.value.title.endsWith("v3"));
+
+    // An explicit value is still honoured, so a caller that does set one is unaffected...
+    const explicit = await updateProject(adminId, project.id, {
+      title: `IT Admin Project ${tag} v3`,
+      organisation: "Changed Org",
+      summary: "Edited with an organisation.",
+    });
+    check(
+      "updating a Project WITH organisation still sets it",
+      explicit.ok && explicit.value.organisation === "Changed Org",
+    );
+
+    // ...including clearing it deliberately with an empty string.
+    const clearedOrg = await updateProject(adminId, project.id, {
+      title: `IT Admin Project ${tag} v3`,
+      organisation: "",
+      summary: "Cleared the organisation.",
+    });
+    check(
+      "an explicit empty organisation still clears it (deliberate, not accidental)",
+      clearedOrg.ok && clearedOrg.value.organisation === null,
+    );
+
     const projectList = await listAdminProjects(adminId);
     check(
       "the Project appears in the admin list (drafts included)",

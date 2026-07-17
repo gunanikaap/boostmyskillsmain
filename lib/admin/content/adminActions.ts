@@ -92,10 +92,13 @@ export async function performCreateProject(
 ): Promise<AdminActionResult> {
   const admin = await deps.requireAdmin();
 
+  // No `organisation`: the Project form no longer collects one (the delivering
+  // organisation lives on the Micro Credential / Micro Programme). Passing
+  // str(formData, "organisation") here would send "" for the now-absent field, which the
+  // service would store as null — so the field is omitted entirely instead.
   const result = await createProject(admin.id, {
     title: str(formData, "title"),
     slug: str(formData, "slug") || undefined,
-    organisation: str(formData, "organisation"),
     summary: str(formData, "summary"),
   });
 
@@ -113,10 +116,11 @@ export async function performUpdateProject(
   const admin = await deps.requireAdmin();
   const id = str(formData, "id");
 
+  // `organisation` is omitted (see performCreateProject). updateProject treats an omitted
+  // organisation as "leave it alone", so an existing value survives the save.
   const result = await updateProject(admin.id, id, {
     title: str(formData, "title"),
     slug: str(formData, "slug") || undefined,
-    organisation: str(formData, "organisation"),
     summary: str(formData, "summary"),
   });
 

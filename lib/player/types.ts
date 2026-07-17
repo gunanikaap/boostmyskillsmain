@@ -6,7 +6,21 @@
 // props / HTML / browser JS. The grader consumes the server type; the player UI
 // consumes the safe type. See lib/player/unitContent.ts.
 
-export type PlayerUnitType = "reading" | "video" | "mcq" | "unknown";
+export type PlayerUnitType = "reading" | "video" | "mcq" | "pdf" | "unknown";
+
+// --- PDF -----------------------------------------------------------------
+/**
+ * A PDF unit as the player reads it. Carries the `files` row id, NOT a URL or storage
+ * key: the object is private, so the player links to the enrolment-checked serving route
+ * and never to storage directly.
+ */
+export interface PdfContent {
+  fileId: string;
+  filename: string | null;
+  byteSize: number | null;
+  /** Optional plain-text note shown above the document. Rendered as TEXT, never as HTML. */
+  description: string | null;
+}
 
 // --- Reading -------------------------------------------------------------
 export interface ReadingAsset {
@@ -27,6 +41,8 @@ export interface VideoContent {
   /** Raw stored value (bare id or URL); validated by lib/player/youtube.ts. */
   youtubeRef: string;
   title: string | null;
+  /** Optional plain-text note shown above the player. Rendered as TEXT, never as HTML. */
+  description: string | null;
 }
 
 // --- MCQ -----------------------------------------------------------------
@@ -51,6 +67,12 @@ export interface McqQuestionSafe {
 export interface McqContent {
   passMark: number;
   attemptLimit: number;
+  /**
+   * Whether this quiz counts toward the credential's certificate (Day 5 eligibility).
+   * TRUE unless the author explicitly turned it off, so content written before the flag
+   * existed keeps the eligibility it already had.
+   */
+  countsTowardCertificate: boolean;
   questions: McqQuestion[];
 }
 /** LEARNER-SAFE MCQ payload (no answer keys). */

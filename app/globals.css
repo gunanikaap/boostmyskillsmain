@@ -177,6 +177,10 @@ img {
   align-items: center;
   gap: 14px;
   white-space: nowrap;
+  /* Keep the actions on the right edge even when .main-nav (which is flex:1 and
+     normally does the pushing) is hidden below 860px — otherwise they collapse back
+     against the logo. A no-op on desktop, where .main-nav already takes the slack. */
+  margin-left: auto;
 }
 /* Register = outline pill (white/green border); Sign in = filled green — per theme res4city.css */
 .btn-register {
@@ -203,13 +207,84 @@ img {
 .btn-signin:hover {
   background: var(--green-dark);
 }
+/* ---- Signed-in user menu ----------------------------------------------------
+   Mirrors the live res4city theme (lms/templates/header/user_dropdown.html +
+   res4city-header.css): the header's action slot holds EITHER the Register/Sign in
+   buttons OR ONE user dropdown — icon + username + arrow. It reuses .nav-dropdown /
+   .nav-menu / .nav-trigger, so it is literally the same component as the Catalogue
+   menu and cannot drift from it. */
+.user-dropdown .nav-menu {
+  /* The Catalogue menu opens leftwards from the nav; this one sits at the far right
+     of the bar, so it must align to the right edge or it overflows the viewport. */
+  left: auto;
+  right: 0;
+}
+.user-chip {
+  gap: 10px;
+  max-width: 260px;
+}
+.user-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--green-dark);
+}
+.user-name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.header-actions form {
+  margin: 0;
+}
+/* Sign out is a real <button> (a POST form action, never a GET link), styled to be
+   indistinguishable from the menu's links. */
+.nav-menu-signout {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: #000;
+  font: inherit;
+  font-weight: 600;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.nav-menu-signout:hover {
+  background: var(--tint);
+  color: var(--green-dark);
+}
+
+/* Menu entries that exist ONLY to cover what the collapsed nav bar drops (see
+   .main-nav below). Hidden on desktop so nothing is ever listed twice. */
+.nav-menu a.menu-only-mobile {
+  display: none;
+}
+
 @media (max-width: 860px) {
   .main-nav {
     display: none;
   }
+  /* The nav bar is gone here, so the user menu picks up its links. */
+  .nav-menu a.menu-only-mobile {
+    display: block;
+  }
 }
 @media (max-width: 560px) {
   .btn-register {
+    display: none;
+  }
+  /* Collapse the chip to just the avatar + arrow; the menu (incl. Sign out) stays. */
+  .user-name {
     display: none;
   }
 }
@@ -235,6 +310,20 @@ img {
 }
 .pill svg {
   flex: none;
+}
+/* Secondary pill — same shape, outline weight. Mirrors the header's
+   Register (outline) / Sign in (filled) hierarchy so two CTAs side by side read as a
+   primary and an alternative rather than two competing primaries. */
+.pill.pill-ghost {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--green);
+}
+.pill.pill-ghost:hover {
+  background: var(--tint);
+}
+.pill.pill-ghost svg {
+  color: var(--green);
 }
 
 /* ---------------- Page heading (Catalogue / title) ---------------- */
@@ -707,6 +796,134 @@ img {
   margin-top: 0.7rem;
 }
 
+/* ---------------- Page state (404 / signed-out account pages) ----------------
+   One screen with nothing to list. Centred rather than left-aligned: the catalogue and
+   account pages have a content column to align to, a state page does not, so the same
+   left-hanging stack reads as an accident in a wide empty viewport. Type scale and
+   spacing mirror the home hero (.landing-title / .landing-content-text) so this is the
+   same page furniture, not a second design. Rendered by components/learner/PageState.tsx. */
+.page-state {
+  max-width: var(--maxw);
+  margin: 0 auto;
+  padding: 92px 24px 108px;
+  display: flex;
+  justify-content: center;
+  text-align: center;
+}
+.page-state-inner {
+  max-width: 680px;
+}
+/* The green tint chip echoes the site's status/avatar chips rather than shouting a
+   giant numeral at someone who is already lost. */
+.page-state-chip {
+  display: inline-block;
+  background: var(--tint);
+  color: var(--green-dark);
+  border-radius: 2.7rem;
+  padding: 0.45rem 1.15rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  margin-bottom: 1.5rem;
+}
+.page-state-title {
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 3.4rem;
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  margin: 0 0 1.1rem;
+}
+.page-state-text {
+  color: var(--muted);
+  font-size: 1.2rem;
+  line-height: 1.7;
+  /* Narrower than the heading on purpose: centred copy only looks composed at a short
+     measure, otherwise the ragged edges fight the centre line. */
+  max-width: 36rem;
+  margin: 0 auto 2.4rem;
+}
+.page-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: center;
+}
+.page-state-note {
+  margin: 1.8rem 0 0;
+  color: var(--muted);
+  font-size: 1rem;
+}
+/* The global reset strips colour and underline from every <a>, which is right for
+   nav/cards but leaves an inline text link invisible. */
+.page-state-note a {
+  color: var(--green);
+  text-decoration: underline;
+}
+.page-state-note a:hover {
+  color: var(--green-dark);
+}
+@media (max-width: 640px) {
+  .page-state {
+    padding: 56px 20px 72px;
+  }
+  .page-state-title {
+    font-size: 2.3rem;
+  }
+  .page-state-text {
+    font-size: 1.05rem;
+  }
+  /* Full-width stacked CTAs beat two half-width pills on a phone. */
+  .page-state-actions {
+    flex-direction: column;
+  }
+  .page-state-actions .pill {
+    justify-content: center;
+  }
+}
+
+/* ---------------- Unit description (video / pdf) ---------------- */
+.unit-description {
+  color: var(--muted);
+  font-size: 1.05rem;
+  line-height: 1.7;
+  margin: 0 0 1.2rem;
+  max-width: 60ch;
+  /* Honour the author's line breaks without turning the text into HTML. */
+  white-space: pre-line;
+}
+
+/* ---------------- PDF unit ---------------- */
+.unit-pdf-frame {
+  display: block;
+  width: 100%;
+  height: 70vh;
+  min-height: 420px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--sidebar);
+}
+.unit-pdf-fallback {
+  padding: 2rem;
+  text-align: center;
+  color: var(--muted);
+}
+.unit-pdf-meta {
+  margin: 0.8rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+.unit-pdf-fallback a,
+.unit-pdf-meta a {
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.unit-pdf-fallback a:hover,
+.unit-pdf-meta a:hover {
+  color: var(--green-dark);
+}
+
 /* ---------------- Notice / empty ---------------- */
 .notice {
   background: var(--sidebar);
@@ -799,12 +1016,62 @@ button.course_not_enrolle_btn {
   cursor: pointer;
   border: none;
 }
-.course_not_enrolle_btn[data-state="enrolled"] {
+/* The enrolled CTA.
+ *
+ * PREVIOUSLY this was a single green pill with the words "You're enrolled" and TWO links
+ * living inside it — a <span> dressed as a button, containing the only two things you could
+ * actually click. It read as one control, it was not one control, and it always said
+ * "Continue course" even to a learner who had never opened a unit.
+ *
+ * Now: two real buttons, primary + ghost, with the state stated underneath rather than
+ * competing with them. The ghost mirrors .pill/.pill-ghost's hierarchy at the course page's
+ * larger button scale, so two CTAs side by side read as a primary and an alternative. */
+.course-cta-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  align-items: flex-start;
+}
+.course-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.course_cta_ghost {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--green);
+}
+.course_cta_ghost:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+.course_cta_ghost svg {
+  color: var(--green);
+}
+.course-cta-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.course-cta-chip {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  background: var(--tint);
+  color: var(--green-dark);
+  border-radius: 999px;
+  padding: 0.2rem 0.7rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
+
 .cta-secondary-link {
   display: inline-flex;
   align-items: center;
@@ -815,6 +1082,83 @@ button.course_not_enrolle_btn {
   margin: 8px 0 0;
   color: #b91c1c;
   font-size: 0.85rem;
+}
+.cta-left {
+  margin: 12px 0 0;
+  padding: 0.7rem 1rem;
+  background: var(--tint);
+  border: 1px solid var(--green);
+  border-radius: 12px;
+  color: var(--ink);
+  font-size: 0.9rem;
+  max-width: 60ch;
+}
+
+/* ---------------- Unenrol (two-step confirmation) ---------------- */
+/* Deliberately quiet. Leaving is a real choice a learner is entitled to make, so it is not
+   hidden — but it must not compete with the buttons that get them learning, so it is a
+   small text control rather than a fourth pill. */
+.unenrol {
+  margin-top: 0.25rem;
+}
+.unenrol-trigger {
+  cursor: pointer;
+  display: inline-block;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.unenrol-trigger:hover {
+  color: #b91c1c;
+}
+.unenrol[open] .unenrol-trigger {
+  color: #b91c1c;
+  font-weight: 600;
+}
+.unenrol-panel {
+  margin-top: 0.85rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid #fecdd3;
+  background: #fff1f2;
+  border-radius: 14px;
+  max-width: 46rem;
+}
+.unenrol-title {
+  margin: 0 0 0.6rem;
+  font-weight: 700;
+  color: #9f1239;
+  font-size: 1rem;
+}
+.unenrol-facts {
+  margin: 0 0 1rem;
+  padding-left: 1.1rem;
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+.unenrol-facts li {
+  margin-bottom: 0.3rem;
+}
+.unenrol-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+.unenrol-actions form {
+  margin: 0;
+}
+/* The destructive pill. Red fill, because this is the one control on the page that takes
+   something away — it should not look like the green "go" buttons. */
+.pill.pill-danger {
+  background: #be123c;
+  color: #fff;
+  border: 1px solid #be123c;
+}
+.pill.pill-danger:hover {
+  background: #9f1239;
+  border-color: #9f1239;
 }
 
 .learning-list {

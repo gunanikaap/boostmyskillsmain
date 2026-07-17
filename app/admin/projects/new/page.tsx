@@ -38,10 +38,10 @@ export default async function NewProjectPage({
           <span>Slug</span>
           <input name="slug" maxLength={120} placeholder="Auto-generated from the name" />
         </label>
-        <label>
-          <span>Organisation</span>
-          <input name="organisation" maxLength={200} />
-        </label>
+        {/* No Organisation field: a Project is the umbrella (RES4CITY, SHERLOCK...), and the
+            delivering organisation belongs to the Micro Credential / Micro Programme under
+            it — which is where it is required at publish time. The column was never shown
+            anywhere for a Project, so it only ever collected a value nobody read. */}
         <label>
           <span>Description</span>
           <textarea name="summary" rows={4} maxLength={5000} />

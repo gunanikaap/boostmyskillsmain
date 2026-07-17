@@ -17,7 +17,12 @@ import {
   getCredentialCertificationRule,
 } from "@/lib/admin/builder/certificationRule";
 import { getNodeById } from "@/lib/admin/content/nodes";
-import { readMcqContent, readReadingContent, readVideoContent } from "@/lib/player/unitContent";
+import {
+  readMcqContent,
+  readPdfContent,
+  readReadingContent,
+  readVideoContent,
+} from "@/lib/player/unitContent";
 import { AdminAlert, AdminBreadcrumb, StatusBadge } from "@/components/admin/AdminUi";
 import {
   AddUnitForms,
@@ -161,7 +166,9 @@ export default async function BuilderPage({
         )}
 
         <ol className="builder-tree">
-          {tree.sections.map((section, si) => (
+          {tree.sections.map((section, si) => {
+            const unitCount = section.subsections.reduce((n, sub) => n + sub.units.length, 0);
+            return (
             <li key={section.id} className="builder-section">
               <div className="builder-row">
                 <span className="builder-kind">Section {si + 1}</span>
@@ -202,6 +209,16 @@ export default async function BuilderPage({
                   label="Section title"
                 />
               </details>
+
+              {/* Open by default — an author who wants the whole tree loses nothing. It exists
+                  so that a credential with a few filled-in sections can be navigated at all:
+                  fully expanded, each one runs to several screens. */}
+              <details className="builder-collapse" open>
+                <summary>
+                  {section.subsections.length} subsection
+                  {section.subsections.length === 1 ? "" : "s"} · {unitCount} unit
+                  {unitCount === 1 ? "" : "s"}
+                </summary>
 
               <ol className="builder-subsections">
                 {section.subsections.map((sub, ui) => (
@@ -307,7 +324,27 @@ export default async function BuilderPage({
                                   }
                                   video={
                                     unit.unitType === "video"
-                                      ? { youtubeRef: readVideoContent(metadata)?.youtubeRef ?? "" }
+                                      ? (() => {
+                                          const v = readVideoContent(metadata);
+                                          return {
+                                            youtubeRef: v?.youtubeRef ?? "",
+                                            description: v?.description ?? null,
+                                          };
+                                        })()
+                                      : null
+                                  }
+                                  pdf={
+                                    unit.unitType === "pdf"
+                                      ? (() => {
+                                          const p = readPdfContent(metadata);
+                                          return p
+                                            ? {
+                                                filename: p.filename,
+                                                byteSize: p.byteSize,
+                                                description: p.description,
+                                              }
+                                            : null;
+                                        })()
                                       : null
                                   }
                                   credentialId={id}
@@ -348,8 +385,10 @@ export default async function BuilderPage({
                 action={createStructureNodeAction}
                 label="New Subsection title"
               />
+              </details>
             </li>
-          ))}
+            );
+          })}
         </ol>
 
         <TitleForm

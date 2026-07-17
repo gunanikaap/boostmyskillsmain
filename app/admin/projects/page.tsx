@@ -52,7 +52,11 @@ export default async function AdminProjectsPage() {
                   />
                 </td>
                 <td>
-                  <Link href={`/admin/projects/${project.id}`}>Edit</Link>
+                  <span className="admin-row-actions">
+                    <Link className="admin-btn admin-btn-small" href={`/admin/projects/${project.id}`}>
+                      Edit
+                    </Link>
+                  </span>
                 </td>
               </tr>
             ))}

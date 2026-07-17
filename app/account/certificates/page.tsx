@@ -19,6 +19,8 @@ import { getCurrentUser } from "@/lib/auth/getCurrentUser";
 import { listCertificatesForUser } from "@/lib/certificates/lookup";
 import { certificateVerificationPath } from "@/lib/certificates/verificationUrl";
 import type { LearnerCertificateListItem } from "@/lib/certificates/types";
+import PageState from "@/components/learner/PageState";
+import { ArrowRight } from "@/components/learner/icons";
 import "../../certificates/certificates.css";
 
 export const dynamic = "force-dynamic";
@@ -72,22 +74,32 @@ export default async function AccountCertificatesPage() {
   const user = await getCurrentUser();
 
   // Unauthenticated: show the sign-in prompt and read NOTHING from the database.
+  // Uses the shared centred state page (the same component as the 404), because there is
+  // no content column here to align a left-hanging stack to.
   if (!user) {
     return (
-      <div className="container">
-        <section className="programs_section">
-          <div className="page-head">
-            <span className="eyebrow">My certificates</span>
-            <h1 className="page-title">Sign in to see your certificates</h1>
-          </div>
-          <p className="course_paragraph">
-            Certificates you earn by completing a micro-credential appear here.
-          </p>
-          <Link href="/local-auth" className="course_not_enrolle_btn">
-            Sign in
-          </Link>
-        </section>
-      </div>
+      <PageState
+        chip="My certificates"
+        title="Sign in to see your certificates"
+        text="Certificates you earn by completing a micro-credential appear here."
+        actions={
+          <>
+            <Link href="/local-auth" className="pill">
+              Sign in
+              <ArrowRight size={16} />
+            </Link>
+            <Link href="/courses" className="pill pill-ghost">
+              Explore Micro-credentials
+              <ArrowRight size={16} />
+            </Link>
+          </>
+        }
+        note={
+          <>
+            Verifying someone else&rsquo;s certificate? Open the link on it — no sign-in needed.
+          </>
+        }
+      />
     );
   }
 

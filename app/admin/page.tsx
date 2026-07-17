@@ -27,7 +27,18 @@ const SECTIONS: Array<{ title: string; desc: string; href?: string }> = [
     desc: "Maintenance mode and platform configuration.",
     href: "/admin/settings",
   },
-  { title: "OLX Import", desc: "Open edX OLX import jobs (Day 8+)." },
+  {
+    // Day 8 SHIPPED this (app/admin/imports/*) and the nav has linked it since — the card
+    // was still saying "Coming soon", which sent admins looking for a feature that exists.
+    title: "OLX Import",
+    desc: "Import an Open edX OLX archive as a draft, and review past import jobs.",
+    href: "/admin/imports",
+  },
+  {
+    title: "OLX Export",
+    desc: "Export a Micro Credential to a private Open edX OLX archive, and download it.",
+    href: "/admin/exports",
+  },
   { title: "Reports", desc: "Enrolment and progress analytics (later)." },
 ];
 

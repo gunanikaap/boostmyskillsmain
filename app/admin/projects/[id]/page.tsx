@@ -81,14 +81,9 @@ export default async function EditProjectPage({
           <span>Slug</span>
           <input name="slug" defaultValue={project.slug} maxLength={120} />
         </label>
-        <label>
-          <span>Organisation</span>
-          <input
-            name="organisation"
-            defaultValue={project.organisation ?? ""}
-            maxLength={200}
-          />
-        </label>
+        {/* No Organisation field — see the New Project form. updateProject leaves any value
+            already stored untouched rather than nulling it, so removing the input cannot
+            silently erase data on the next save. */}
         <label>
           <span>Description</span>
           <textarea name="summary" defaultValue={project.summary ?? ""} rows={4} maxLength={5000} />

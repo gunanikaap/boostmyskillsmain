@@ -153,7 +153,15 @@ export async function updateProject(
         {
           slug,
           title: input.title.trim(),
-          organisation: input.organisation?.trim() || null,
+          // OMITTED organisation means "leave it as it is", not "clear it". The Project
+          // form no longer has an Organisation field, so the action sends nothing — and
+          // without this distinction every save would silently null a value the admin was
+          // never shown and never chose to remove. An explicitly supplied value (a caller
+          // that still sets one) is still honoured, including "" to clear it deliberately.
+          organisation:
+            input.organisation === undefined
+              ? existing.organisation
+              : input.organisation.trim() || null,
           summary: input.summary?.trim() || null,
         },
         tx,

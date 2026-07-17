@@ -1,142 +1,291 @@
-/* Admin shell — deliberately plain/functional (not the learner theme). */
+/* Admin console — the BoostMySkills theme, applied to the admin workspace.
+ *
+ * PREVIOUSLY this was a dark slate/blue console ("deliberately plain/functional, not the
+ * learner theme"). That decision produced two real problems, not just a mismatch:
+ *
+ *   1. It sat inside the site's white header/footer, so the page read as two different
+ *      products stitched together.
+ *   2. globals.css sets `h1,h2,h3,h4 { color: var(--ink) }` — near-black — which WINS over
+ *      the shell's inherited light text. Every admin heading was #1a1a1a on #0f172a, i.e.
+ *      invisible. Going light fixes that class of bug structurally rather than by patching
+ *      colours one heading at a time.
+ *
+ * Every class name and selector is preserved, so no admin page markup changed: this file
+ * is the whole retheme. Tokens come from globals.css (--green #079845, --tint #eaf3e7,
+ * --ink, --muted, --line, --sidebar), so admin can never drift from the learner palette.
+ *
+ * The workspace still reads as a console, not a marketing page: a tinted --sidebar
+ * background behind white cards, compact controls, and a denser type scale than the
+ * learner pages. In-brand, not decorated.
+ */
+
 .admin-shell {
-  min-height: 60vh;
-  background: #0f172a;
-  color: #e2e8f0;
-  padding: 2.5rem 1.5rem 3.5rem;
+  min-height: 70vh;
+  background: var(--sidebar);
+  color: var(--ink);
+  padding: 2rem 1.5rem 4rem;
 }
-.admin-main {
-  max-width: 960px;
+/* Every admin page centres in the same column as the nav. `.admin-page` is the alias the
+   Day 7 settings + builder pages use; it was never given a rule, so those two escaped the
+   column and sat flush against the viewport edge while every other page was inset. */
+.admin-main,
+.admin-page {
+  max-width: 1100px;
   margin: 0 auto;
 }
+
+/* Editing a Micro Credential or Programme is two jobs at once: filling in the details, and
+   the surrounding work — publish, banner, structure. Those used to be stacked in one
+   column, which put the banner upload below a seven-field form: every upload meant
+   scrolling past everything else. The side rail carries that work and follows the author
+   down the form. */
+.admin-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1.5rem;
+  align-items: start;
+}
+.admin-detail-main {
+  min-width: 0;
+}
+/* The form is the whole main column here, so it drops the standalone page's width cap. */
+.admin-detail-main > .admin-form {
+  max-width: none;
+  margin-top: 0;
+}
+.admin-side {
+  position: sticky;
+  top: 1rem;
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.admin-side .admin-panel {
+  margin-top: 0;
+  padding: 1.15rem 1.25rem;
+}
+.admin-side .admin-panel h2 {
+  font-size: 0.95rem;
+  margin-bottom: 0.7rem;
+}
+.admin-side .admin-alert {
+  margin: 0;
+}
+.admin-side .admin-actions {
+  margin: 0;
+}
+.admin-side .admin-banner-img,
+.admin-side .admin-banner-empty {
+  max-width: none;
+}
+.admin-side .admin-banner-empty {
+  padding: 1.4rem 1rem;
+}
+@media (max-width: 980px) {
+  .admin-detail {
+    grid-template-columns: 1fr;
+  }
+  /* Sticky is a desktop affordance: on a narrow screen the rail is just another block, and
+     pinning it would eat the viewport the form needs. */
+  .admin-side {
+    position: static;
+  }
+}
+
+/* ---- Top nav ------------------------------------------------------------- */
+.admin-nav {
+  max-width: 1100px;
+  margin: 0 auto 1.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0.45rem;
+}
+.admin-nav a {
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 0.5rem 0.85rem;
+  border-radius: 9px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.admin-nav a:hover {
+  background: var(--tint);
+  color: var(--green-dark);
+}
+
+/* ---- Page header --------------------------------------------------------- */
 .admin-header {
-  border-bottom: 1px solid #1e293b;
-  padding-bottom: 1.25rem;
   margin-bottom: 1.75rem;
 }
 .admin-eyebrow {
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
+  display: inline-block;
+  background: var(--tint);
+  color: var(--green-dark);
+  border-radius: 2.7rem;
+  padding: 0.3rem 0.85rem;
   font-size: 0.72rem;
-  color: #38bdf8;
-  margin: 0 0 0.25rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  margin: 0 0 0.85rem;
 }
 .admin-header h1 {
-  margin: 0 0 0.5rem;
-  font-size: 1.9rem;
+  margin: 0 0 0.6rem;
+  font-size: 2.1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
 }
 .admin-user {
   margin: 0;
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 0.95rem;
+}
+.admin-user strong {
+  color: var(--ink);
 }
 .admin-badge {
   display: inline-block;
-  background: #14532d;
-  color: #bbf7d0;
+  background: var(--tint);
+  color: var(--green-dark);
   border-radius: 999px;
-  padding: 0.05rem 0.6rem;
-  font-size: 0.72rem;
+  padding: 0.1rem 0.6rem;
+  font-size: 0.7rem;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   vertical-align: middle;
 }
+
+/* ---- Dashboard cards ----------------------------------------------------- */
 .admin-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 1.1rem;
 }
 .admin-card {
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 12px;
-  padding: 1.1rem 1.2rem;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.4rem 1.4rem 1.3rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.admin-card:hover {
+  border-color: var(--tint);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.06);
 }
 .admin-card h2 {
-  margin: 0 0 0.4rem;
-  font-size: 1.1rem;
+  margin: 0 0 0.45rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--ink);
 }
 .admin-card p {
-  margin: 0 0 0.9rem;
-  color: #94a3b8;
-  font-size: 0.88rem;
-  line-height: 1.4;
+  margin: 0 0 1.1rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+/* Push the control to the card's foot so a grid row lines up regardless of copy length. */
+.admin-card > :last-child {
+  margin-top: auto;
+  align-self: flex-start;
 }
 .admin-soon {
   font-size: 0.7rem;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #64748b;
-  border: 1px dashed #475569;
-  border-radius: 6px;
-  padding: 0.15rem 0.5rem;
+  color: var(--muted);
+  border: 1px dashed var(--line-2);
+  border-radius: 999px;
+  padding: 0.3rem 0.7rem;
 }
 .admin-foot {
-  margin-top: 2rem;
+  margin-top: 2.4rem;
 }
 .admin-foot a {
-  color: #38bdf8;
+  color: var(--green);
   text-decoration: none;
+  font-weight: 600;
 }
 .admin-foot a:hover {
+  color: var(--green-dark);
   text-decoration: underline;
 }
 
-/* --- Day 6: admin content CRUD (nav, tables, forms, publish state) --------- */
-
-.admin-nav {
-  max-width: 960px;
-  margin: 0 auto 1.75rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.25rem;
-  padding-bottom: 0.9rem;
-  border-bottom: 1px solid #1e293b;
-}
-.admin-nav a {
-  color: #cbd5e1;
-  text-decoration: none;
-  font-size: 0.9rem;
-}
-.admin-nav a:hover {
-  color: #38bdf8;
-}
-
 .admin-crumb {
-  font-size: 0.8rem;
-  color: #64748b;
-  margin-bottom: 0.9rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: 1rem;
 }
 .admin-crumb a {
-  color: #94a3b8;
+  color: var(--green);
   text-decoration: none;
+  font-weight: 600;
 }
 .admin-crumb a:hover {
-  color: #38bdf8;
+  text-decoration: underline;
 }
 
-/* Buttons — also applied to <Link> for a consistent control row. */
+/* ---- Buttons (also applied to <Link> for a consistent control row) -------- */
 .admin-btn {
-  display: inline-block;
-  background: #334155;
-  color: #e2e8f0;
-  border: 1px solid #475569;
-  border-radius: 8px;
-  padding: 0.45rem 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  padding: 0.5rem 1.1rem;
+  font: inherit;
   font-size: 0.88rem;
+  font-weight: 600;
   text-decoration: none;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 .admin-btn:hover {
-  background: #3f4d63;
+  background: var(--tint);
+  border-color: var(--green);
 }
 .admin-btn-primary {
-  background: #0369a1;
-  border-color: #0284c7;
-  color: #f0f9ff;
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
 }
 .admin-btn-primary:hover {
-  background: #0284c7;
+  background: var(--green-dark);
+  border-color: var(--green-dark);
+}
+.admin-btn-small {
+  padding: 0.28rem 0.7rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+}
+.admin-btn-danger {
+  background: #fff;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+.admin-btn-danger:hover {
+  background: #fef2f2;
+  border-color: #ef4444;
+}
+.admin-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.admin-btn:disabled:hover {
+  background: #fff;
+  border-color: var(--line-2);
 }
 
 .admin-actions {
@@ -150,89 +299,136 @@
   margin: 0;
 }
 
-/* Status: the two independent columns collapsed into one learner-facing label. */
+/* ---- Status chips -------------------------------------------------------- */
 .admin-status {
   display: inline-block;
   border-radius: 999px;
-  padding: 0.05rem 0.6rem;
+  padding: 0.12rem 0.65rem;
   font-size: 0.7rem;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .admin-status-draft {
-  background: #422006;
-  color: #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
 }
 .admin-status-published {
-  background: #14532d;
-  color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #bbf7d0;
 }
 .admin-status-hidden {
-  background: #4c0519;
-  color: #fecdd3;
+  background: #fff1f2;
+  color: #9f1239;
+  border: 1px solid #fecdd3;
 }
 .admin-status-archived {
-  background: #1e293b;
-  color: #94a3b8;
+  background: var(--sidebar);
+  color: var(--muted);
+  border: 1px solid var(--line-2);
 }
 
+/* ---- Tables -------------------------------------------------------------- */
 .admin-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
 }
 .admin-table th,
 .admin-table td {
   text-align: left;
-  padding: 0.65rem 0.7rem;
-  border-bottom: 1px solid #1e293b;
+  padding: 0.8rem 0.9rem;
+  border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
+.admin-table tr:last-child td {
+  border-bottom: none;
+}
 .admin-table th {
-  color: #94a3b8;
-  font-size: 0.75rem;
+  background: var(--sidebar);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
+.admin-table tbody tr:hover {
+  background: #fcfdfc;
+}
 .admin-table a {
-  color: #38bdf8;
+  color: var(--green);
   text-decoration: none;
+  font-weight: 600;
 }
 .admin-table a:hover {
   text-decoration: underline;
 }
+/* A row's controls are buttons, so they must not inherit the inline-link colour above —
+   `.admin-table a` (0,1,1) would otherwise out-specify `.admin-btn` (0,1,0) and paint a
+   primary button's label green on green. */
+.admin-table .admin-btn {
+  color: var(--ink);
+  text-decoration: none;
+}
+.admin-table .admin-btn:hover {
+  text-decoration: none;
+}
+.admin-table .admin-btn-primary {
+  color: #fff;
+}
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+.admin-table td:last-child {
+  white-space: nowrap;
+}
 .admin-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.85em;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
+/* ---- Forms --------------------------------------------------------------- */
 .admin-form {
   display: grid;
-  gap: 1rem;
-  max-width: 640px;
+  gap: 1.1rem;
+  max-width: 660px;
   margin-top: 1.5rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.6rem;
 }
 .admin-form label {
   display: grid;
-  gap: 0.3rem;
+  gap: 0.35rem;
 }
 .admin-form label > span {
-  font-size: 0.82rem;
-  color: #cbd5e1;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
 }
 .admin-form input[type="text"],
 .admin-form input:not([type]),
 .admin-form input[type="file"],
 .admin-form select,
 .admin-form textarea {
-  background: #0b1220;
-  border: 1px solid #334155;
-  border-radius: 8px;
-  color: #e2e8f0;
-  padding: 0.5rem 0.65rem;
+  background: #fff;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 0.6rem 0.75rem;
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   width: 100%;
 }
 .admin-form textarea {
@@ -241,77 +437,158 @@
 .admin-form input:focus,
 .admin-form select:focus,
 .admin-form textarea:focus {
-  outline: 2px solid #0284c7;
+  outline: 2px solid var(--green);
   outline-offset: 1px;
+  border-color: var(--green);
+}
+
+/* Save, pinned to the foot of the form card. On a form long enough to scroll, a Save
+   button that only exists at the very bottom means every edit ends in a hunt for it —
+   this keeps it on screen for as long as the form is. Negative margins pull the bar out
+   to the card's edges so it reads as part of the card, not a floating strip. */
+.admin-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.4rem -1.6rem -1.6rem;
+  padding: 0.9rem 1.6rem;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 15px 15px;
+}
+.admin-form-actions form {
+  margin: 0;
 }
 
 .admin-fieldset {
-  border: 1px solid #334155;
-  border-radius: 10px;
-  padding: 0.9rem 1rem;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  padding: 1rem 1.1rem;
 }
 .admin-fieldset legend {
   padding: 0 0.4rem;
-  font-size: 0.82rem;
-  color: #cbd5e1;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
 }
 .admin-checklist {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 0.45rem;
+  gap: 0.5rem;
+}
+/* A tick box plus a way through to the thing it names. */
+.admin-checkrow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.admin-checkrow .admin-check {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .admin-check {
   display: flex !important;
   align-items: center;
   gap: 0.55rem;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
 }
 .admin-check input {
   width: auto !important;
 }
+.admin-check input[type="checkbox"] {
+  accent-color: var(--green);
+}
 
 .admin-hint {
-  font-size: 0.78rem;
-  color: #64748b;
+  font-size: 0.8rem;
+  color: var(--muted);
   margin: 0.35rem 0 0;
 }
+/* The global reset strips colour + underline from every <a>, which leaves an inline link
+   inside body copy indistinguishable from the text around it (e.g. the "Create one" in
+   "Missing a Project? Create one."). Make inline admin links look like links.
+ *
+ * `:not(.admin-btn)` is load-bearing. A <Link className="admin-btn admin-btn-primary">
+ * placed in a <p> here is a control, not prose, and these selectors out-specify
+ * `.admin-btn-primary` — so without the guard it takes green text on the button's green
+ * fill and the label disappears entirely. `:not()` carries its argument's specificity, so
+ * this excludes buttons without starting a specificity war. */
+.admin-hint a:not(.admin-btn),
+.admin-meta a:not(.admin-btn),
+.admin-actions-inline a:not(.admin-btn),
+.admin-user a:not(.admin-btn),
+.admin-alert a:not(.admin-btn),
+.admin-panel p a:not(.admin-btn) {
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.admin-hint a:not(.admin-btn):hover,
+.admin-meta a:not(.admin-btn):hover,
+.admin-actions-inline a:not(.admin-btn):hover,
+.admin-user a:not(.admin-btn):hover,
+.admin-alert a:not(.admin-btn):hover,
+.admin-panel p a:not(.admin-btn):hover {
+  color: var(--green-dark);
+}
 .admin-empty {
-  color: #94a3b8;
-  font-size: 0.9rem;
-  background: #1e293b;
-  border: 1px dashed #334155;
-  border-radius: 10px;
-  padding: 1rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+  background: #fff;
+  border: 1px dashed var(--line-2);
+  border-radius: 14px;
+  padding: 1.5rem;
+  text-align: center;
 }
 .admin-empty a {
-  color: #38bdf8;
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: underline;
 }
 
+/* ---- Filters ------------------------------------------------------------- */
 .admin-filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
-  margin: 0 0 1rem;
+  margin: 0 0 1.1rem;
 }
 .admin-filter {
-  font-size: 0.8rem;
-  color: #94a3b8;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
   text-decoration: none;
-  border: 1px solid #334155;
+  background: #fff;
+  border: 1px solid var(--line-2);
   border-radius: 999px;
-  padding: 0.15rem 0.7rem;
+  padding: 0.28rem 0.85rem;
+}
+.admin-filter:hover {
+  background: var(--tint);
+  border-color: var(--green);
 }
 .admin-filter-on {
-  background: #0369a1;
-  border-color: #0284c7;
-  color: #f0f9ff;
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+.admin-filter-on:hover {
+  background: var(--green-dark);
+  border-color: var(--green-dark);
+  color: #fff;
 }
 
+/* ---- Alerts -------------------------------------------------------------- */
 .admin-alert {
-  border-radius: 10px;
-  padding: 0.8rem 1rem;
-  font-size: 0.88rem;
+  border-radius: 12px;
+  padding: 0.85rem 1.1rem;
+  font-size: 0.9rem;
   margin: 1rem 0;
 }
 .admin-alert p {
@@ -322,29 +599,34 @@
   padding-left: 1.1rem;
 }
 .admin-alert-ok {
-  background: #14532d;
-  color: #bbf7d0;
-  border: 1px solid #166534;
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #bbf7d0;
 }
 .admin-alert-err {
-  background: #4c0519;
-  color: #fecdd3;
-  border: 1px solid #9f1239;
+  background: #fff1f2;
+  color: #9f1239;
+  border: 1px solid #fecdd3;
 }
 .admin-alert-warn {
-  background: #422006;
-  color: #fed7aa;
-  border: 1px solid #9a3412;
+  background: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
 }
 
+/* ---- Panels -------------------------------------------------------------- */
 .admin-panel {
   margin-top: 2rem;
-  border-top: 1px solid #1e293b;
-  padding-top: 1.25rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.4rem 1.5rem;
 }
 .admin-panel h2 {
-  font-size: 1.05rem;
-  margin: 0 0 0.8rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+  margin: 0 0 0.9rem;
+  color: var(--ink);
 }
 .admin-banner-preview {
   margin-bottom: 0.9rem;
@@ -354,18 +636,18 @@
   max-width: 420px;
   width: 100%;
   height: auto;
-  border-radius: 10px;
-  border: 1px solid #334155;
+  border-radius: 12px;
+  border: 1px solid var(--line);
 }
 .admin-banner-empty {
   max-width: 420px;
   padding: 2rem 1rem;
   text-align: center;
-  color: #64748b;
+  color: var(--muted);
   font-size: 0.85rem;
-  background: #1e293b;
-  border: 1px dashed #475569;
-  border-radius: 10px;
+  background: var(--sidebar);
+  border: 1px dashed var(--line-2);
+  border-radius: 12px;
 }
 .admin-banner-form {
   display: flex;
@@ -374,40 +656,17 @@
   align-items: center;
 }
 .admin-banner-form input[type="file"] {
-  background: #0b1220;
-  border: 1px solid #334155;
-  border-radius: 8px;
-  color: #cbd5e1;
-  padding: 0.4rem 0.6rem;
+  background: #fff;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 0.45rem 0.65rem;
   font-size: 0.85rem;
-}
-
-/* ---------------------------------------------------------------------------
-   Day 7 — native builder
-   Plain, functional, keyboard-accessible. No drag-and-drop, no client JS.
-   --------------------------------------------------------------------------- */
-
-.admin-btn-small {
-  padding: 0.2rem 0.5rem;
-  font-size: 0.8rem;
-  line-height: 1.2;
-}
-.admin-btn-danger {
-  background: #7f1d1d;
-  border-color: #991b1b;
-  color: #fecaca;
-}
-.admin-btn-danger:hover {
-  background: #991b1b;
-}
-.admin-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
 }
 
 .admin-meta,
 .admin-actions-inline {
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 0.9rem;
 }
 
@@ -424,6 +683,11 @@
   border: 0;
 }
 
+/* ---------------------------------------------------------------------------
+   Day 7 — native builder
+   Plain, functional, keyboard-accessible. No drag-and-drop, no client JS.
+   --------------------------------------------------------------------------- */
+
 .builder-tree,
 .builder-subsections,
 .builder-units {
@@ -433,12 +697,12 @@
 }
 .builder-subsections {
   margin-left: 1.25rem;
-  border-left: 2px solid #1e293b;
+  border-left: 2px solid var(--line);
   padding-left: 1rem;
 }
 .builder-units {
   margin-left: 1.25rem;
-  border-left: 2px dotted #1e293b;
+  border-left: 2px dotted var(--line-2);
   padding-left: 1rem;
 }
 
@@ -448,10 +712,10 @@
   margin: 0.6rem 0;
 }
 .builder-section {
-  border: 1px solid #1e293b;
-  border-radius: 10px;
-  padding: 0.75rem;
-  background: #0f172a;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1rem;
+  background: #fff;
 }
 
 .builder-row {
@@ -461,36 +725,43 @@
   gap: 0.5rem;
 }
 .builder-kind {
-  color: #64748b;
-  font-size: 0.75rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
 }
 
 .builder-unit-type {
   font-size: 0.7rem;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding: 0.1rem 0.45rem;
+  padding: 0.12rem 0.5rem;
   border-radius: 999px;
-  border: 1px solid #334155;
-  color: #cbd5e1;
+  border: 1px solid var(--line-2);
+  color: var(--muted);
 }
-.builder-unit-reading { border-color: #1d4ed8; color: #93c5fd; }
-.builder-unit-video   { border-color: #7c3aed; color: #c4b5fd; }
-.builder-unit-mcq     { border-color: #b45309; color: #fcd34d; }
-.builder-unit-unknown { border-color: #7f1d1d; color: #fca5a5; }
+.builder-unit-reading { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+.builder-unit-video   { border-color: #ddd6fe; background: #f5f3ff; color: #6d28d9; }
+/* PDF is a unit type like the rest; without its own rule the chip fell through to the
+   plain grey base and read as "no type". Teal, so it is not mistaken for the red the
+   invalid/unknown chip uses. */
+.builder-unit-pdf     { border-color: #99f6e4; background: #f0fdfa; color: #0f766e; }
+.builder-unit-mcq     { border-color: #fed7aa; background: #fff7ed; color: #b45309; }
+.builder-unit-unknown { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
 
 .builder-invalid {
-  color: #fca5a5;
-  font-size: 0.8rem;
+  color: #b91c1c;
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 .builder-locked {
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 0.75rem;
-  border: 1px dashed #334155;
+  border: 1px dashed var(--line-2);
   border-radius: 999px;
-  padding: 0.1rem 0.45rem;
+  padding: 0.12rem 0.5rem;
 }
 
 .builder-move,
@@ -512,28 +783,121 @@
 }
 .builder-inline-form input[type="text"] {
   flex: 1 1 16rem;
+  background: #fff;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 0.45rem 0.7rem;
+  font: inherit;
+  font-size: 0.9rem;
+}
+.builder-inline-form input[type="text"]:focus {
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+  border-color: var(--green);
 }
 
-.builder-edit summary,
-.builder-add-unit summary {
+/* Every disclosure in the builder — Rename, Edit unit, Add unit, and the section collapse —
+   opens an editor. As bare green text they read as navigation and were easy to miss on a
+   dense tree; as chips they read as the controls they are. The default triangle is kept:
+   it is the only thing that says open vs closed. */
+.builder-edit > summary,
+.builder-add-unit > details > summary,
+.builder-collapse > summary {
+  display: inline-block;
   cursor: pointer;
-  color: #93c5fd;
-  font-size: 0.85rem;
-  margin: 0.35rem 0;
+  background: var(--tint);
+  color: var(--green-dark);
+  border-radius: 999px;
+  padding: 0.28rem 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  margin: 0.4rem 0;
+  list-style: none;
 }
+/* `display: inline-block` is what makes a chip out of a <summary> — and it also drops the
+   browser's disclosure triangle, since that marker only exists on `display: list-item`.
+   Draw it back: without it the collapse summary is indistinguishable from static text and
+   nothing says it can be clicked. */
+.builder-edit > summary::before,
+.builder-add-unit > details > summary::before,
+.builder-collapse > summary::before {
+  content: "▸";
+  margin-right: 0.4rem;
+}
+.builder-edit[open] > summary::before,
+.builder-add-unit > details[open] > summary::before,
+.builder-collapse[open] > summary::before {
+  content: "▾";
+}
+.builder-edit > summary::-webkit-details-marker,
+.builder-add-unit > details > summary::-webkit-details-marker,
+.builder-collapse > summary::-webkit-details-marker {
+  display: none;
+}
+.builder-edit > summary:hover,
+.builder-add-unit > details > summary:hover,
+.builder-collapse > summary:hover {
+  background: var(--green);
+  color: #fff;
+}
+/* Open reads as "this is the one you are editing". */
+.builder-edit[open] > summary,
+.builder-add-unit > details[open] > summary {
+  background: var(--green);
+  color: #fff;
+}
+
 .builder-add-unit {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
-  margin: 0.5rem 0 0.25rem;
+  gap: 0.5rem;
+  margin: 0.6rem 0 0.25rem;
+}
+/* Closed, each is a chip in a row. Opened, the <details> carries a full unit editor, so it
+   takes the whole row — as a shrink-to-fit flex item the form was squeezed into a column
+   beside its siblings. */
+.builder-add-unit > details {
+  flex: 0 0 auto;
+}
+.builder-add-unit > details[open] {
+  flex: 1 1 100%;
+}
+
+/* The section body. A credential with a few sections of content runs to several screens;
+   collapsing one is the only way to get past it. Open by default — nothing is hidden from
+   an author who does not want this. */
+.builder-collapse > summary {
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  padding-left: 0;
+}
+.builder-collapse > summary:hover {
+  background: transparent;
+  color: var(--green-dark);
 }
 
 .builder-unit-form {
-  border: 1px solid #1e293b;
-  border-radius: 10px;
-  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1rem;
   margin: 0.5rem 0;
-  background: #0b1220;
+  background: var(--sidebar);
+}
+
+/* Preview of the PDF already attached to a unit. Sized so an author can actually read a
+   page — an embed with no height collapses to nothing and looks like a broken viewer. */
+.builder-pdf-current {
+  margin: 0.25rem 0 0.5rem;
+}
+.builder-pdf-preview {
+  display: block;
+  width: 100%;
+  height: 420px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: #fff;
 }
 
 .builder-mcq-meta {
@@ -542,14 +906,16 @@
   gap: 1rem;
 }
 .builder-mcq-question {
-  border: 1px solid #1e293b;
-  border-radius: 8px;
-  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
   margin: 0.6rem 0;
+  background: #fff;
 }
 .builder-mcq-question legend {
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 0.8rem;
+  font-weight: 600;
   padding: 0 0.35rem;
 }
 .builder-mcq-option {
@@ -561,49 +927,110 @@
    --------------------------------------------------------------------------- */
 .olx-status {
   display: inline-block;
-  padding: 0.1rem 0.5rem;
+  padding: 0.12rem 0.6rem;
   border-radius: 999px;
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 700;
   text-transform: capitalize;
 }
-.olx-status-succeeded { background: #052e16; color: #4ade80; }
+.olx-status-succeeded { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
 .olx-status-running,
-.olx-status-validating { background: #1e293b; color: #93c5fd; }
+.olx-status-validating { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
 .olx-status-rejected,
-.olx-status-failed { background: #3f1d1d; color: #fca5a5; }
+.olx-status-failed { background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; }
+
 .olx-summary-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 0.5rem 1rem;
-  margin: 0.75rem 0;
+  gap: 0.75rem;
+  margin: 1rem 0;
 }
 .olx-summary-grid .olx-metric {
-  border: 1px solid #1e293b;
-  border-radius: 8px;
-  padding: 0.5rem 0.6rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.75rem 0.85rem;
 }
-.olx-summary-grid .olx-metric b { display: block; font-size: 1.15rem; }
-.olx-summary-grid .olx-metric span { color: #94a3b8; font-size: 0.75rem; }
+.olx-summary-grid .olx-metric b {
+  display: block;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.olx-summary-grid .olx-metric span {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
 .olx-warn {
   border-left: 3px solid #b45309;
-  background: #1c1917;
-  padding: 0.4rem 0.7rem;
+  background: #fff7ed;
+  color: #9a3412;
+  border-radius: 0 8px 8px 0;
+  padding: 0.5rem 0.8rem;
   margin: 0.35rem 0;
-  font-size: 0.85rem;
+  font-size: 0.86rem;
 }
 .olx-note {
-  border: 1px solid #1e3a8a;
-  background: #0b1220;
-  border-radius: 8px;
-  padding: 0.6rem 0.85rem;
-  margin: 0.75rem 0;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin: 1rem 0;
 }
 .admin-dl {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 0.25rem 1rem;
+  gap: 0.35rem 1rem;
   margin: 0.5rem 0;
 }
-.admin-dl dt { color: #94a3b8; font-size: 0.8rem; }
-.admin-dl dd { margin: 0; }
+.admin-dl dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.admin-dl dd {
+  margin: 0;
+}
+.admin-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+  line-height: 1.65;
+}
+.admin-list li {
+  margin-bottom: 0.4rem;
+}
+.olx-warn-count {
+  display: inline-block;
+  background: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+/* A 64-char hex digest has no spaces to wrap on, so it would otherwise force the whole
+   side rail wider than its column. */
+.olx-checksum {
+  word-break: break-all;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .admin-shell {
+    padding: 1.25rem 1rem 3rem;
+  }
+  .admin-header h1 {
+    font-size: 1.6rem;
+  }
+  .admin-nav {
+    gap: 0.15rem;
+  }
+  .admin-nav a {
+    font-size: 0.85rem;
+    padding: 0.4rem 0.6rem;
+  }
+}

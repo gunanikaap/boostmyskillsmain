@@ -18,6 +18,7 @@ import {
 } from "@/lib/db/content";
 import { enrollUserInCredential } from "./enrollInCredential";
 import { enrollUserInProgramme } from "./enrollInProgramme";
+import { withdrawUserFromCredential, withdrawUserFromProgramme } from "./withdraw";
 import { syncAuthenticatedUserProfile } from "@/lib/users/profile";
 import type { CurrentUser } from "@/lib/auth/types";
 
@@ -81,6 +82,84 @@ export const defaultProgrammeDeps: EnrolActionDeps = {
   syncProfile: (user) => syncAuthenticatedUserProfile(user),
   revalidate: () => {},
 };
+
+// ---------------------------------------------------------------------------
+// Withdrawal
+// ---------------------------------------------------------------------------
+
+export interface WithdrawActionDeps {
+  getUser: () => Promise<CurrentUser | null>;
+  resolveTarget: (slug: string) => Promise<{ id: string } | null>;
+  withdraw: (userId: string, targetId: string) => Promise<{ ok: boolean }>;
+  revalidate: (path: string) => void;
+}
+
+export const defaultProgrammeWithdrawDeps: WithdrawActionDeps = {
+  getUser: getCurrentUser,
+  resolveTarget: (slug) => getPublishedProgrammeBySlug(slug),
+  withdraw: (userId, targetId) => withdrawUserFromProgramme(userId, targetId),
+  revalidate: () => {},
+};
+
+export const defaultCredentialWithdrawDeps: WithdrawActionDeps = {
+  getUser: getCurrentUser,
+  resolveTarget: (slug) => getPublishedCredentialBySlug(slug),
+  withdraw: (userId, targetId) => withdrawUserFromCredential(userId, targetId),
+  revalidate: () => {},
+};
+
+/**
+ * Leave a micro-programme or a micro-credential.
+ *
+ * Identity is server-derived exactly as on the way in — the form carries a public slug and
+ * nothing else, so this cannot be pointed at another learner's enrolment. The slug is
+ * re-resolved through the visibility-enforcing catalogue query, so the only thing a caller
+ * controls is WHICH item, never WHOSE.
+ *
+ * Unlike enrolment there is no profile sync: leaving is not an authenticated-boundary
+ * moment that should be writing profile data.
+ */
+async function performWithdrawal(
+  formData: FormData,
+  basePath: "courses" | "programs",
+  deps: WithdrawActionDeps,
+): Promise<EnrolActionResult> {
+  const slug = String(formData.get("slug") ?? "");
+
+  const user = await deps.getUser();
+  if (!user) return { redirectTo: "/local-auth" }; // anonymous denied
+
+  const target = await deps.resolveTarget(slug);
+  if (!target) return { redirectTo: `/${basePath}/${encodeURIComponent(slug)}?enrol=error` };
+
+  let ok = false;
+  try {
+    const result = await deps.withdraw(user.id, target.id);
+    ok = result.ok === true;
+  } catch {
+    ok = false; // map any domain/DB error to safe feedback
+  }
+
+  if (ok) {
+    deps.revalidate(`/${basePath}/${slug}`);
+    deps.revalidate("/account/learning");
+  }
+  return { redirectTo: `/${basePath}/${encodeURIComponent(slug)}?enrol=${ok ? "left" : "error"}` };
+}
+
+export function performProgrammeWithdrawal(
+  formData: FormData,
+  deps: WithdrawActionDeps = defaultProgrammeWithdrawDeps,
+): Promise<EnrolActionResult> {
+  return performWithdrawal(formData, "programs", deps);
+}
+
+export function performCredentialWithdrawal(
+  formData: FormData,
+  deps: WithdrawActionDeps = defaultCredentialWithdrawDeps,
+): Promise<EnrolActionResult> {
+  return performWithdrawal(formData, "courses", deps);
+}
 
 export function performCredentialEnrolment(
   formData: FormData,

@@ -84,112 +84,128 @@ export default async function EditProgrammePage({
 
       <AdminAlert ok={ok} err={err} fields={fields} />
 
-      {Object.keys(blockers).length > 0 && (
-        <div className="admin-alert admin-alert-warn">
-          <p>Cannot be published yet:</p>
-          <ul>
-            {Object.entries(blockers).map(([field, message]) => (
-              <li key={field}>{message}</li>
-            ))}
-          </ul>
+      <div className="admin-detail">
+        <div className="admin-detail-main">
+          <form action={updateProgrammeAction} className="admin-form">
+            <input type="hidden" name="id" value={programme.id} />
+            <label>
+              <span>Name *</span>
+              <input name="title" defaultValue={programme.title} required maxLength={200} />
+            </label>
+            <label>
+              <span>Number</span>
+              <input name="code" defaultValue={programme.code ?? ""} maxLength={32} />
+            </label>
+            <label>
+              <span>Organisation *</span>
+              <input
+                name="organisation"
+                defaultValue={programme.organisation ?? ""}
+                required
+                maxLength={200}
+              />
+            </label>
+            <label>
+              <span>About / context *</span>
+              <textarea
+                name="summary"
+                defaultValue={programme.summary ?? ""}
+                rows={6}
+                required
+                maxLength={5000}
+              />
+            </label>
+            <label>
+              <span>Slug</span>
+              <input name="slug" defaultValue={programme.slug} maxLength={120} />
+            </label>
+
+            <fieldset className="admin-fieldset">
+              <legend>Linked Micro Credentials</legend>
+              {ordered.length === 0 ? (
+                <p className="admin-empty">
+                  No Micro Credentials exist yet.{" "}
+                  <Link href="/admin/credentials/new">Create one</Link>.
+                </p>
+              ) : (
+                <ul className="admin-checklist">
+                  {ordered.map((credential) => (
+                    <li key={credential.id} className="admin-checkrow">
+                      <label className="admin-check">
+                        <input
+                          type="checkbox"
+                          name="credentialIds"
+                          value={credential.id}
+                          defaultChecked={linkedIds.has(credential.id)}
+                        />
+                        <span>
+                          {credential.title}{" "}
+                          <span className="admin-mono">{credential.code ?? "—"}</span>{" "}
+                          <StatusBadge
+                            status={credential.publication_status}
+                            visibility={credential.visibility}
+                          />
+                        </span>
+                      </label>
+                      {/* Outside the <label> on purpose: inside it, clicking this link would
+                          also toggle the checkbox it is labelling. */}
+                      <Link
+                        className="admin-btn admin-btn-small"
+                        href={`/admin/credentials/${credential.id}`}
+                      >
+                        Open
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="admin-hint">
+                Already-linked credentials are listed first, in their saved order. Publishing this
+                programme does not publish them; a learner registering fans out only into the ones
+                that are published and visible.
+              </p>
+            </fieldset>
+
+            <div className="admin-form-actions">
+              <button type="submit" className="admin-btn admin-btn-primary">
+                Save changes
+              </button>
+            </div>
+          </form>
         </div>
-      )}
 
-      <PublishControls
-        nodeType="programme"
-        id={programme.id}
-        status={programme.publication_status}
-        visibility={programme.visibility}
-        publishAction={publishProgrammeAction}
-        hideAction={hideProgrammeAction}
-        unhideAction={unhideProgrammeAction}
-      />
+        <aside className="admin-side">
+          <section className="admin-panel">
+            <h2>Publishing</h2>
+            {Object.keys(blockers).length > 0 && (
+              <div className="admin-alert admin-alert-warn">
+                <p>Cannot be published yet:</p>
+                <ul>
+                  {Object.entries(blockers).map(([field, message]) => (
+                    <li key={field}>{message}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <PublishControls
+              nodeType="programme"
+              id={programme.id}
+              status={programme.publication_status}
+              visibility={programme.visibility}
+              publishAction={publishProgrammeAction}
+              hideAction={hideProgrammeAction}
+              unhideAction={unhideProgrammeAction}
+            />
+          </section>
 
-      <form action={updateProgrammeAction} className="admin-form">
-        <input type="hidden" name="id" value={programme.id} />
-        <label>
-          <span>Name *</span>
-          <input name="title" defaultValue={programme.title} required maxLength={200} />
-        </label>
-        <label>
-          <span>Number</span>
-          <input name="code" defaultValue={programme.code ?? ""} maxLength={32} />
-        </label>
-        <label>
-          <span>Organisation *</span>
-          <input
-            name="organisation"
-            defaultValue={programme.organisation ?? ""}
-            required
-            maxLength={200}
+          <BannerField
+            nodeType="programme"
+            id={programme.id}
+            bannerUrl={programme.banner_url}
+            action={uploadProgrammeBannerAction}
           />
-        </label>
-        <label>
-          <span>About / context *</span>
-          <textarea
-            name="summary"
-            defaultValue={programme.summary ?? ""}
-            rows={6}
-            required
-            maxLength={5000}
-          />
-        </label>
-        <label>
-          <span>Slug</span>
-          <input name="slug" defaultValue={programme.slug} maxLength={120} />
-        </label>
-
-        <fieldset className="admin-fieldset">
-          <legend>Linked Micro Credentials</legend>
-          {ordered.length === 0 ? (
-            <p className="admin-empty">
-              No Micro Credentials exist yet.{" "}
-              <Link href="/admin/credentials/new">Create one</Link>.
-            </p>
-          ) : (
-            <ul className="admin-checklist">
-              {ordered.map((credential) => (
-                <li key={credential.id}>
-                  <label className="admin-check">
-                    <input
-                      type="checkbox"
-                      name="credentialIds"
-                      value={credential.id}
-                      defaultChecked={linkedIds.has(credential.id)}
-                    />
-                    <span>
-                      {credential.title}{" "}
-                      <span className="admin-mono">{credential.code ?? "—"}</span>{" "}
-                      <StatusBadge
-                        status={credential.publication_status}
-                        visibility={credential.visibility}
-                      />
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="admin-hint">
-            Already-linked credentials are listed first, in their saved order. Publishing this
-            programme does not publish them; a learner registering fans out only into the ones that
-            are published and visible.
-          </p>
-        </fieldset>
-
-        <div className="admin-actions">
-          <button type="submit" className="admin-btn admin-btn-primary">
-            Save changes
-          </button>
-        </div>
-      </form>
-
-      <BannerField
-        nodeType="programme"
-        id={programme.id}
-        bannerUrl={programme.banner_url}
-        action={uploadProgrammeBannerAction}
-      />
+        </aside>
+      </div>
 
       <p className="admin-foot">
         <Link href="/admin/programmes">← Micro Programmes</Link>

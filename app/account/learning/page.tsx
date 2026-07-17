@@ -3,6 +3,8 @@ import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth/getCurrentUser";
 import { listUserLearningProgress } from "@/lib/progress/learningSummary";
 import type { LearningItem } from "@/lib/progress/learningSummary";
+import PageState from "@/components/learner/PageState";
+import { ArrowRight } from "@/components/learner/icons";
 
 export const dynamic = "force-dynamic";
 
@@ -71,22 +73,28 @@ function LearningList({
 export default async function LearningPage() {
   const user = await getCurrentUser();
 
+  // Signed out: the shared centred state page (same component as the 404), because there
+  // is no content column to align a left-hanging stack to. Reads NOTHING from the
+  // database — the sign-in prompt is rendered before any query.
   if (!user) {
     return (
-      <div className="container">
-        <section className="programs_section">
-          <div className="page-head">
-            <span className="eyebrow">My learning</span>
-            <h1 className="page-title">Sign in to see your learning</h1>
-          </div>
-          <p className="course_paragraph">
-            Once you register for a micro-credential or micro-programme, your progress appears here.
-          </p>
-          <Link href="/local-auth" className="course_not_enrolle_btn">
-            Sign in
-          </Link>
-        </section>
-      </div>
+      <PageState
+        chip="My learning"
+        title="Sign in to see your learning"
+        text="Once you register for a micro-credential or micro-programme, your progress appears here."
+        actions={
+          <>
+            <Link href="/local-auth" className="pill">
+              Sign in
+              <ArrowRight size={16} />
+            </Link>
+            <Link href="/courses" className="pill pill-ghost">
+              Explore Micro-credentials
+              <ArrowRight size={16} />
+            </Link>
+          </>
+        }
+      />
     );
   }
 

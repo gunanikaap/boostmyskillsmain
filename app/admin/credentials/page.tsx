@@ -84,7 +84,23 @@ export default async function AdminCredentialsPage({
                   />
                 </td>
                 <td>
-                  <Link href={`/admin/credentials/${credential.id}`}>Edit</Link>
+                  {/* The Builder is where the actual authoring happens, so it gets a link of
+                      its own: reaching it used to mean opening Details first and hunting for
+                      the button, on every credential, every time. */}
+                  <span className="admin-row-actions">
+                    <Link
+                      className="admin-btn admin-btn-small"
+                      href={`/admin/credentials/${credential.id}`}
+                    >
+                      Details
+                    </Link>
+                    <Link
+                      className="admin-btn admin-btn-small"
+                      href={`/admin/credentials/${credential.id}/builder`}
+                    >
+                      Builder
+                    </Link>
+                  </span>
                 </td>
               </tr>
             ))}

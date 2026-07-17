@@ -10,8 +10,12 @@ import { revalidatePath } from "next/cache";
 import {
   performCredentialEnrolment,
   performProgrammeEnrolment,
+  performProgrammeWithdrawal,
+  performCredentialWithdrawal,
   defaultCredentialDeps,
   defaultProgrammeDeps,
+  defaultProgrammeWithdrawDeps,
+  defaultCredentialWithdrawDeps,
 } from "@/lib/enrollments/enrolActions";
 import { MAINTENANCE_PATH, shouldBlockMutation } from "@/lib/settings/maintenanceGuard";
 
@@ -32,6 +36,34 @@ export async function enrolInProgrammeAction(formData: FormData): Promise<void> 
 
   const { redirectTo } = await performProgrammeEnrolment(formData, {
     ...defaultProgrammeDeps,
+    revalidate: revalidatePath,
+  });
+  redirect(redirectTo);
+}
+
+/**
+ * Leave a micro-programme. Guarded like every other learner mutation: a form rendered
+ * before maintenance was switched on must not still be able to write.
+ *
+ * This withdraws the PROGRAMME only. The micro-credentials it includes are independent and
+ * are deliberately left alone — see lib/enrollments/withdraw.ts.
+ */
+export async function unenrolFromProgrammeAction(formData: FormData): Promise<void> {
+  if (await shouldBlockMutation()) redirect(MAINTENANCE_PATH);
+
+  const { redirectTo } = await performProgrammeWithdrawal(formData, {
+    ...defaultProgrammeWithdrawDeps,
+    revalidate: revalidatePath,
+  });
+  redirect(redirectTo);
+}
+
+/** Leave a micro-credential. */
+export async function unenrolFromCredentialAction(formData: FormData): Promise<void> {
+  if (await shouldBlockMutation()) redirect(MAINTENANCE_PATH);
+
+  const { redirectTo } = await performCredentialWithdrawal(formData, {
+    ...defaultCredentialWithdrawDeps,
     revalidate: revalidatePath,
   });
   redirect(redirectTo);

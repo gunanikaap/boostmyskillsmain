@@ -43,7 +43,11 @@ export async function handleLegacyRedirect(request: Request): Promise<Response> 
   try {
     url = new URL(request.url);
   } catch {
-    return notFound();
+    // No parseable URL means no origin to ask for the 404 markup either.
+    return new NextResponse("Not Found", {
+      status: 404,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
   }
 
   const candidates = pathCandidates(url.pathname);
@@ -56,7 +60,7 @@ export async function handleLegacyRedirect(request: Request): Promise<Response> 
     } catch {
       // A database failure must not leak an error page for what is, to the visitor, just
       // an unknown URL. Fail closed to 404 — never to an unvalidated redirect.
-      return notFound();
+      return notFound(url.origin);
     }
     if (resolved) {
       matchedSource = candidate;
@@ -64,7 +68,7 @@ export async function handleLegacyRedirect(request: Request): Promise<Response> 
     }
   }
 
-  if (!resolved || !matchedSource) return notFound();
+  if (!resolved || !matchedSource) return notFound(url.origin);
 
   // Preserve a safe return path for the auth entry points only. `safeReturnPathFromParams`
   // fails closed: a present-but-unsafe `next` yields null, so an open-redirect payload is
@@ -90,9 +94,53 @@ function pathCandidates(rawPathname: string): string[] {
   return out;
 }
 
-function notFound(): Response {
-  return new NextResponse("Not Found", {
-    status: 404,
-    headers: { "content-type": "text/plain; charset=utf-8" },
-  });
+/**
+ * A miss on a legacy prefix must land on the SAME styled 404 the rest of the site
+ * serves (app/not-found.tsx), not a bare text response — the most likely visitor here
+ * is someone following an old course-about link from a search result, and all 80 of
+ * those are deliberately unmapped (blocker B4), so this is a real landing page, not a
+ * corner case.
+ *
+ * `notFound()` throws, so this never returns; the `never` return type keeps the call
+ * sites honest. It is only ever called OUTSIDE a broad try/catch in this module, so it
+ * cannot be swallowed.
+ */
+/**
+ * Serve the SAME styled 404 the rest of the site serves (app/not-found.tsx).
+ *
+ * WHY THIS IS FETCHED RATHER THAN RENDERED: a Route Handler is not part of the React
+ * tree, so it cannot render not-found.tsx. Both framework escape hatches were tried and
+ * measured: `notFound()` from next/navigation yields a 404 with an EMPTY body, and
+ * `NextResponse.rewrite()` is unsupported here and 500s. So the handler asks the app
+ * itself for its 404 markup and returns that under the original URL.
+ *
+ * WHY NOT MAKE THESE PAGES INSTEAD: a Server Component page can only redirect with
+ * 307/308, but the `redirects` table stores an exact 301/302 and the Day 2 resolver
+ * serves only those. Route handlers exist precisely to honour the stored status.
+ *
+ * The cost is one internal request, and ONLY on a miss — never on a redirect. If it
+ * fails for any reason we still answer 404, just without the markup.
+ */
+async function notFound(origin: string): Promise<Response> {
+  const plain = () =>
+    new NextResponse("Not Found", {
+      status: 404,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+
+  try {
+    // Any unrouted path renders the site's 404. This path is root-level, so it can never
+    // re-enter one of the legacy prefixes and loop back into this handler.
+    const res = await fetch(new URL("/__legacy-not-found", origin), {
+      headers: { accept: "text/html" },
+    });
+    const html = await res.text();
+    if (!html) return plain();
+    return new NextResponse(html, {
+      status: 404,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  } catch {
+    return plain();
+  }
 }

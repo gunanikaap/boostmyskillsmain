@@ -32,9 +32,11 @@ export function useHeaderCourse(): HeaderCourse {
   return useContext(CourseValueContext);
 }
 
-// Rendered ONLY by the micro-credential page. It puts that course into the
-// header while the page is mounted and clears it on unmount (navigation away),
-// so the course info can never appear on any other page.
+// Rendered ONLY by the two learner DETAIL pages (micro-credential and
+// micro-programme). It puts that item into the header while the page is mounted
+// and clears it on unmount (navigation away), so the info can never appear on any
+// other page. The payload is just a meta line + a title, so it is not
+// credential-specific despite the name.
 export function SetHeaderCourse({ meta, title }: { meta: string | null; title: string }) {
   const setCourse = useContext(CourseSetterContext);
   // Stable payload derived from primitive props.

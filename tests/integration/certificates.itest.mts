@@ -45,6 +45,14 @@ async function setMcq(unitId: string): Promise<void> {
   ]);
 }
 
+/** An MCQ the author marked practice-only: it must drop OUT of the certificate decision. */
+async function setPracticeMcq(unitId: string): Promise<void> {
+  await query(`UPDATE content_nodes SET metadata = $2::jsonb WHERE id = $1`, [
+    unitId,
+    JSON.stringify({ unit_type: "mcq", mcq: { ...TWO_Q, counts_toward_certificate: false } }),
+  ]);
+}
+
 /** Make a unit NOT an MCQ, so it is not a "required MCQ unit". */
 async function setReading(unitId: string): Promise<void> {
   await query(`UPDATE content_nodes SET metadata = $2::jsonb WHERE id = $1`, [
@@ -490,6 +498,62 @@ async function main(): Promise<void> {
     const noMcq = await evaluateCredentialCertificateEligibility(fxNoMcq.learnerId, fxNoMcq.credentialId);
     check("no assessable content -> ineligible (fails closed)", noMcq.eligible === false);
     check("reason no_assessment_data", noMcq.eligible === false && noMcq.reason === "no_assessment_data");
+
+    section("Author-selected quizzes: practice-only MCQs are excluded from the decision:");
+    {
+      // unit[2] counts; unit[0] is an MCQ the author marked practice-only. The learner
+      // answers ONLY the counting quiz. If the practice quiz were still required, this
+      // would be no_assessment_data — so an eligible result proves it dropped out.
+      const fxSel = await newFixture();
+      await setMcq(fxSel.unitIds[2]);
+      await setPracticeMcq(fxSel.unitIds[0]);
+      await setReading(fxSel.unitIds[1]);
+      await enrollUserInCredential(fxSel.learnerId, fxSel.credentialId);
+
+      const counted = await submitMcqAttempt(fxSel.learnerId, fxSel.credentialSlug, fxSel.unitIds[2], {
+        q1: "a",
+        q2: "a",
+      });
+      check("the counting quiz was graded", counted.ok === true);
+
+      const sel = await evaluateCredentialCertificateEligibility(fxSel.learnerId, fxSel.credentialId);
+      check(
+        "passing ONLY the counting quiz is eligible — the practice quiz is not required",
+        sel.eligible === true,
+      );
+      check(
+        "the practice quiz is absent from the scored units",
+        sel.eligible === true && !sel.unitScores.some((u) => u.unitId === fxSel.unitIds[0]),
+      );
+      check(
+        "only the counting quiz is scored",
+        sel.eligible === true && sel.unitScores.length === 1 && sel.unitScores[0].unitId === fxSel.unitIds[2],
+      );
+    }
+
+    section("Marking EVERY quiz practice-only fails CLOSED (no free certificate):");
+    {
+      // The dangerous case: if excluding every quiz meant "nothing to fail", an admin could
+      // hand out certificates for no assessment at all. The empty required set must instead
+      // be treated exactly like "no MCQ at all".
+      const fxAllPractice = await newFixture();
+      await setPracticeMcq(fxAllPractice.unitIds[0]);
+      await setPracticeMcq(fxAllPractice.unitIds[1]);
+      await setPracticeMcq(fxAllPractice.unitIds[2]);
+      await enrollUserInCredential(fxAllPractice.learnerId, fxAllPractice.credentialId);
+
+      const allPractice = await evaluateCredentialCertificateEligibility(
+        fxAllPractice.learnerId,
+        fxAllPractice.credentialId,
+      );
+      check("every quiz practice-only -> ineligible (fails closed)", allPractice.eligible === false);
+      check(
+        "reason no_assessment_data",
+        allPractice.eligible === false && allPractice.reason === "no_assessment_data",
+      );
+      const noIssue = await issueCertificateIfEligible(fxAllPractice.learnerId, fxAllPractice.credentialId);
+      check("no certificate is issued when nothing counts", noIssue.issued === false);
+    }
 
     section("A BELOW-pass result is ineligible (#5):");
     const fxE = await newFixture();

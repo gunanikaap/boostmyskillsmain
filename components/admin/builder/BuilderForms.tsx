@@ -195,7 +195,8 @@ interface UnitFormProps {
   /** SERVER-SIDE MCQ payload, for pre-filling the edit form. Never sent to a learner. */
   mcq?: McqContent | null;
   reading?: { html: string } | null;
-  video?: { youtubeRef: string } | null;
+  video?: { youtubeRef: string; description: string | null } | null;
+  pdf?: { filename: string | null; byteSize: number | null; description: string | null } | null;
   credentialId: string;
   credentialSlug: string;
   action: Action;
@@ -204,8 +205,42 @@ interface UnitFormProps {
 const TYPE_LABEL: Record<UnitType, string> = {
   video: "Video",
   reading: "Reading",
+  pdf: "PDF",
   mcq: "MCQ",
 };
+
+/**
+ * Optional prose for a video / PDF unit. Plain text on purpose: a Reading unit is the
+ * place for rich content (it has a sanitiser), and keeping this a text node means the
+ * player escapes it on render with no XSS surface.
+ */
+function DescriptionField({
+  keyPrefix,
+  defaultValue,
+  what,
+}: {
+  keyPrefix: string;
+  defaultValue: string;
+  what: string;
+}) {
+  return (
+    <>
+      <label htmlFor={`${keyPrefix}-description`}>Description (optional)</label>
+      <textarea
+        id={`${keyPrefix}-description`}
+        name="description"
+        rows={4}
+        maxLength={2000}
+        defaultValue={defaultValue}
+        placeholder={`What this ${what} covers, and what the learner should take from it.`}
+      />
+      <p className="admin-hint">
+        Shown to the learner above the {what}. Plain text — for headings, lists or links, add a
+        Reading unit instead.
+      </p>
+    </>
+  );
+}
 
 /**
  * One unit editor per type. The type is a hidden field, not a user-selectable dropdown
@@ -220,6 +255,7 @@ export function UnitForm({
   mcq,
   reading,
   video,
+  pdf,
   credentialId,
   credentialSlug,
   action,
@@ -227,7 +263,9 @@ export function UnitForm({
   const key = `${mode}-${unitType}-${unit?.id ?? parentId}`;
 
   return (
-    <form action={action} className="admin-form builder-unit-form">
+    // A PDF unit posts a file, so this form must be multipart. Harmless for the other
+    // types, and it keeps ONE unit form rather than a second near-identical one.
+    <form action={action} className="admin-form builder-unit-form" encType="multipart/form-data">
       <Context credentialId={credentialId} credentialSlug={credentialSlug} />
       <input type="hidden" name="nodeType" value="unit" />
       <input type="hidden" name="unitType" value={unitType} />
@@ -262,6 +300,7 @@ export function UnitForm({
             YouTube only. Embed code, other hosts and non-YouTube URLs are rejected — the player
             builds the embed itself from the validated video ID.
           </p>
+          <DescriptionField keyPrefix={key} defaultValue={video?.description ?? ""} what="video" />
         </>
       )}
 
@@ -280,6 +319,54 @@ export function UnitForm({
             Headings, paragraphs, lists, links, images and tables are supported. Scripts, iframes,
             embedded objects, forms and event handlers are rejected.
           </p>
+        </>
+      )}
+
+      {unitType === "pdf" && (
+        <>
+          <label htmlFor={`${key}-pdf`}>PDF file</label>
+          <input id={`${key}-pdf`} type="file" name="pdf" accept="application/pdf" required={!pdf} />
+          {pdf && unit?.id ? (
+            // The learner route gates on enrolment, so it 404s the admin who authored this.
+            // Without this preview an uploaded PDF was unviewable by the only person who
+            // needs to check it.
+            <div className="builder-pdf-current">
+              <object
+                className="builder-pdf-preview"
+                data={`/admin/units/${encodeURIComponent(unit.id)}/pdf`}
+                type="application/pdf"
+              >
+                <p className="admin-hint">
+                  No inline PDF viewer here —{" "}
+                  <a
+                    href={`/admin/units/${encodeURIComponent(unit.id)}/pdf`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    open it in a new tab
+                  </a>
+                  .
+                </p>
+              </object>
+              <p className="admin-hint">
+                Currently: <strong>{pdf.filename ?? "PDF"}</strong>
+                {pdf.byteSize ? ` (${Math.round(pdf.byteSize / 1024)} KB)` : ""} ·{" "}
+                <a
+                  href={`/admin/units/${encodeURIComponent(unit.id)}/pdf`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open in a new tab
+                </a>
+                . Choosing a new file replaces it; leaving this empty keeps the current one.
+              </p>
+            </div>
+          ) : null}
+          <p className="admin-hint">
+            PDF only, up to 25 MB. The file is stored privately and is served only to learners
+            enrolled in this Micro Credential — it never gets a public URL.
+          </p>
+          <DescriptionField keyPrefix={key} defaultValue={pdf?.description ?? ""} what="document" />
         </>
       )}
 
@@ -335,6 +422,28 @@ function McqFields({ keyPrefix, mcq }: { keyPrefix: string; mcq: McqContent | nu
           />
         </span>
       </div>
+
+      {/* Which quizzes decide the certificate.
+          A hidden "0" pairs with the checkbox so an UNTICKED box still posts a value —
+          an unchecked checkbox sends nothing, which the server would otherwise read as
+          "not specified" and default back to true, making the box impossible to turn off.
+          Ticked by default: that matches the Day 5 rule, where every visible quiz counts. */}
+      <input type="hidden" name="countsTowardCertificate" value="0" />
+      <label className="admin-check" htmlFor={`${keyPrefix}-counts`}>
+        <input
+          id={`${keyPrefix}-counts`}
+          type="checkbox"
+          name="countsTowardCertificate"
+          value="1"
+          defaultChecked={mcq?.countsTowardCertificate !== false}
+        />
+        <span>Counts toward the certificate</span>
+      </label>
+      <p className="admin-hint">
+        Ticked: this quiz is required, and its score is averaged with the other counting
+        quizzes and compared against the credential&rsquo;s pass threshold. Unticked: it is
+        practice only — a learner can skip it, and it is ignored by certificate eligibility.
+      </p>
 
       {Array.from({ length: slots }, (_, qi) => {
         const n = qi + 1;
@@ -405,7 +514,7 @@ function McqFields({ keyPrefix, mcq }: { keyPrefix: string; mcq: McqContent | nu
   );
 }
 
-/** The three Add-Unit editors, one per type, as collapsed disclosures. */
+/** One collapsed Add-Unit editor per unit type. */
 export function AddUnitForms({
   subsectionId,
   credentialId,
@@ -417,7 +526,7 @@ export function AddUnitForms({
   credentialSlug: string;
   action: Action;
 }) {
-  const types: UnitType[] = ["reading", "video", "mcq"];
+  const types: UnitType[] = ["reading", "video", "pdf", "mcq"];
   return (
     <div className="builder-add-unit">
       {types.map((t) => (

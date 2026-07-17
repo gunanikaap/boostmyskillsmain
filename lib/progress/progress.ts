@@ -139,6 +139,55 @@ export async function getNodeProgress(
 /** Alias for readability at call sites. */
 export const getCredentialProgress = getNodeProgress;
 
+/** Any progress record at all against these units — `in_progress` counts. */
+async function countTouched(
+  userId: string,
+  unitIds: readonly string[],
+  db: Queryable,
+): Promise<number> {
+  if (unitIds.length === 0) return 0;
+  const rows = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM progress_records
+      WHERE user_id = $1 AND node_id = ANY($2::uuid[])`,
+    [userId, unitIds],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+export interface NodeProgressState extends ProgressSummary {
+  /**
+   * Whether the learner has TOUCHED this node — any progress record against an eligible
+   * unit, including `in_progress`, which markUnitOpened writes the moment a unit is opened.
+   *
+   * `percentage > 0` is a DIFFERENT question and cannot stand in for this one: the rollup
+   * counts only `completed` units, so a learner who has opened five units and finished none
+   * still reads 0%. Deciding "Start" vs "Continue" on the percentage would tell that learner
+   * to start a course they are halfway through.
+   */
+  started: boolean;
+}
+
+/**
+ * The rollup plus `started`, in ONE walk of the tree.
+ *
+ * Separate from getNodeProgress so no existing caller's shape changes. The two counts run
+ * sequentially, not via Promise.all: `db` may be a transaction-scoped client, and a single
+ * pg connection cannot serve concurrent queries.
+ */
+export async function getNodeProgressState(
+  userId: string,
+  nodeId: string,
+  db: Queryable = { query },
+): Promise<NodeProgressState> {
+  const unitIds = await eligibleUnitIdsForRollup(nodeId, db);
+  const completed = await countCompleted(userId, unitIds, db);
+  const touched = await countTouched(userId, unitIds, db);
+  return { ...computeSummary(unitIds.length, completed), started: touched > 0 };
+}
+
+/** Alias for readability at call sites. */
+export const getCredentialProgressState = getNodeProgressState;
+
 /** Programme rollup: eligible units across its linked eligible credentials (deduped). */
 export async function getProgrammeProgress(
   userId: string,

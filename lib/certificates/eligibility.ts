@@ -84,9 +84,17 @@ interface CredentialRow {
 
 /**
  * The credential's REQUIRED MCQ units: effectively-visible `contains`-descendant units
- * whose metadata is unit_type='mcq' with at least one parsable question. Hidden/draft/
- * ancestor-hidden units are excluded by the shared visibility authority, so they can
- * never be "required".
+ * whose metadata is unit_type='mcq' with at least one parsable question, AND which the
+ * author has not marked practice-only. Hidden/draft/ancestor-hidden units are excluded by
+ * the shared visibility authority, so they can never be "required".
+ *
+ * PRACTICE-ONLY QUIZZES (`mcq.counts_toward_certificate === false`) are excluded from the
+ * required set, so they are neither required to have an attempt nor averaged into the
+ * percentage compared against the pass mark. The flag defaults to TRUE
+ * (see readMcqContent), so every credential authored before it existed keeps exactly the
+ * eligibility it already had. Excluding EVERY quiz leaves the required set empty, which
+ * the caller already treats as `no_assessment_data` — i.e. it fails CLOSED and cannot be
+ * used to hand out a certificate for nothing.
  *
  * IMPORTANT (D7-RR3-001): this returns the COMPLETE candidate required set and does NOT filter
  * out malformed/ambiguous MCQs. Silently dropping a malformed required MCQ turned an invalid
@@ -108,7 +116,12 @@ async function getRequiredMcqUnitIds(credentialId: string, db: Queryable): Promi
 
   return rows
     .filter((r) => readUnitType(r.metadata) === "mcq")
-    .filter((r) => (readMcqContent(r.metadata)?.questions.length ?? 0) > 0)
+    .filter((r) => {
+      const mcq = readMcqContent(r.metadata);
+      if (!mcq || mcq.questions.length === 0) return false;
+      // Author-selected: a practice-only quiz is not part of the certificate decision.
+      return mcq.countsTowardCertificate;
+    })
     .map((r) => r.id)
     .sort(); // stable order -> deterministic rule snapshot
 }

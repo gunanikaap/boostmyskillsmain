@@ -25,6 +25,7 @@ export default async function AdminLayout({
         <Link href="/admin/credentials">Micro Credentials</Link>
         <Link href="/admin/programmes">Micro Programmes</Link>
         <Link href="/admin/imports">OLX Imports</Link>
+        <Link href="/admin/exports">OLX Exports</Link>
         <Link href="/admin/settings">Settings</Link>
       </nav>
       {children}

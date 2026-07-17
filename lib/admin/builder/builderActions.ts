@@ -31,6 +31,9 @@ import {
 import { moveStructureNode } from "./reorder";
 import { updateCredentialCertificationRule } from "./certificationRule";
 import { isStructureNodeType, parseMcqQuestions } from "./validators";
+import { uploadUnitPdf } from "./pdfUpload";
+import { query } from "@/lib/db/pool";
+import { readPdfContent } from "@/lib/player/unitContent";
 import type { MoveDirection, StructureNodeType, UnitInput, UnitType } from "./types";
 
 // Re-exported for the form components, which need the same slot counts the parser uses.
@@ -91,12 +94,82 @@ function readUnitInput(formData: FormData): UnitInput {
   return {
     title: str(formData, "title"),
     unitType,
+    description: str(formData, "description"),
     youtubeRef: str(formData, "youtubeRef"),
     html: typeof formData.get("html") === "string" ? (formData.get("html") as string) : "",
     mcqQuestions: unitType === "mcq" ? parseMcqQuestions(formData) : undefined,
     passMark: num(formData, "passMark", DEFAULT_PASS_MARK),
     attemptLimit: num(formData, "attemptLimit", DEFAULT_ATTEMPT_LIMIT),
+    // The form posts a hidden "0" alongside the checkbox's "1", so an UNTICKED box still
+    // sends a value. getAll() therefore always has at least one entry, and "1" is present
+    // only when the author actually ticked it.
+    countsTowardCertificate:
+      unitType === "mcq" ? formData.getAll("countsTowardCertificate").includes("1") : undefined,
   };
+}
+
+/**
+ * Resolve a PDF unit's file reference: upload a newly-chosen file, or keep the one the
+ * unit already has when the author left the file input empty on an edit.
+ *
+ * Returns a field error rather than throwing, so a bad PDF fails the same way every other
+ * invalid unit field does — and, critically, an edit that changes only the title never
+ * silently drops the existing PDF.
+ */
+async function resolveUnitPdf(
+  adminId: string,
+  formData: FormData,
+  existingUnitId: string | null,
+): Promise<
+  | { ok: true; input: Partial<UnitInput> }
+  | { ok: false; code: AdminErrorCode; fieldErrors: Record<string, string> }
+> {
+  const file = formData.get("pdf");
+  const hasNewFile = file instanceof File && file.size > 0;
+
+  if (hasNewFile) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const uploaded = await uploadUnitPdf(adminId, {
+      filename: file.name,
+      contentType: file.type,
+      bytes,
+    });
+    if (!uploaded.ok) {
+      return {
+        ok: false,
+        code: uploaded.code,
+        fieldErrors: (uploaded as { fieldErrors?: Record<string, string> }).fieldErrors ?? {
+          pdf: "The PDF could not be stored.",
+        },
+      };
+    }
+    return {
+      ok: true,
+      input: {
+        pdfFileId: uploaded.value.fileId,
+        pdfFilename: uploaded.value.filename,
+        pdfByteSize: uploaded.value.byteSize,
+      },
+    };
+  }
+
+  // No new file. On an edit, carry the existing reference forward.
+  if (existingUnitId) {
+    const existing = await readExistingPdf(existingUnitId);
+    if (existing) return { ok: true, input: existing };
+  }
+  return { ok: false, code: "invalid_input", fieldErrors: { pdf: "Upload a PDF for this unit." } };
+}
+
+/** The PDF reference already stored on a unit, read straight from its metadata. */
+async function readExistingPdf(unitId: string): Promise<Partial<UnitInput> | null> {
+  const rows = await query<{ metadata: unknown }>(
+    `SELECT metadata FROM content_nodes WHERE id = $1 AND node_type = 'unit' AND deleted_at IS NULL LIMIT 1`,
+    [unitId],
+  ).catch(() => []);
+  const pdf = readPdfContent(rows[0]?.metadata);
+  if (!pdf) return null;
+  return { pdfFileId: pdf.fileId, pdfFilename: pdf.filename ?? undefined, pdfByteSize: pdf.byteSize ?? undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -122,12 +195,19 @@ export async function performCreateStructureNode(
   // form's parentId is deliberately ignored — it was the D7-CX-001 hole); for a Subsection or
   // Unit the parentId is the target Section/Subsection, which the service re-checks belongs
   // to `credentialId` before writing.
+  let unitInput = readUnitInput(formData);
+  if (nodeType === "unit" && unitInput.unitType === "pdf") {
+    const pdf = await resolveUnitPdf(admin.id, formData, null);
+    if (!pdf.ok) return { redirectTo: `${base}?${failureQuery(pdf.code, pdf.fieldErrors)}` };
+    unitInput = { ...unitInput, ...pdf.input };
+  }
+
   const result =
     nodeType === "section"
       ? await createSection(admin.id, credentialId, { title: str(formData, "title") })
       : nodeType === "subsection"
         ? await createSubsection(admin.id, credentialId, parentId, { title: str(formData, "title") })
-        : await createUnit(admin.id, credentialId, parentId, readUnitInput(formData));
+        : await createUnit(admin.id, credentialId, parentId, unitInput);
 
   if (!result.ok) {
     return { redirectTo: `${base}?${failureQuery(result.code, result.fieldErrors)}` };
@@ -155,12 +235,20 @@ export async function performUpdateStructureNode(
     return { redirectTo: `${base}?${failureQuery("invalid_input")}` };
   }
 
+  let unitInput = readUnitInput(formData);
+  if (nodeType === "unit" && unitInput.unitType === "pdf") {
+    // `id` lets an edit that changed only the title keep the PDF already uploaded.
+    const pdf = await resolveUnitPdf(admin.id, formData, id);
+    if (!pdf.ok) return { redirectTo: `${base}?${failureQuery(pdf.code, pdf.fieldErrors)}` };
+    unitInput = { ...unitInput, ...pdf.input };
+  }
+
   const result =
     nodeType === "section"
       ? await updateSection(admin.id, credentialId, id, { title: str(formData, "title") })
       : nodeType === "subsection"
         ? await updateSubsection(admin.id, credentialId, id, { title: str(formData, "title") })
-        : await updateUnit(admin.id, credentialId, id, readUnitInput(formData));
+        : await updateUnit(admin.id, credentialId, id, unitInput);
 
   if (!result.ok) {
     return { redirectTo: `${base}?${failureQuery(result.code, result.fieldErrors)}` };

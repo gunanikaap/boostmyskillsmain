@@ -8,7 +8,7 @@
 
 import type { NodeType } from "@/lib/db/content";
 
-export type UnitType = "video" | "reading" | "mcq";
+export type UnitType = "video" | "reading" | "mcq" | "pdf";
 
 export const NODE_TYPES: readonly NodeType[] = [
   "project",
@@ -19,7 +19,7 @@ export const NODE_TYPES: readonly NodeType[] = [
   "unit",
 ];
 
-export const UNIT_TYPES: readonly UnitType[] = ["video", "reading", "mcq"];
+export const UNIT_TYPES: readonly UnitType[] = ["video", "reading", "mcq", "pdf"];
 
 // Structural parent -> child edges (content_links.relation = 'contains').
 // NOTE: `project -> programme` is included because the Day 1 seed/model nests

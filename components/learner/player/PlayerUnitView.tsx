@@ -7,7 +7,7 @@
 
 import Link from "next/link";
 import type { LearnerUnit } from "@/lib/player/getUnitForLearner";
-import type { GradeResult, ReadingContent, VideoContent } from "@/lib/player/types";
+import type { GradeResult, PdfContent, ReadingContent, VideoContent } from "@/lib/player/types";
 import type { StoredAttempt, RemainingAttempts } from "@/lib/player/mcq";
 import { renderableReadingHtml } from "@/lib/player/unitContent";
 import { youTubeEmbedUrl, youTubeWatchUrl } from "@/lib/player/youtube";
@@ -44,12 +44,65 @@ function ReadingView({ reading, credentialSlug }: { reading: ReadingContent; cre
   );
 }
 
+/**
+ * A PDF unit. The src is the enrolment-checked route, NOT a storage URL — the object is
+ * private and has none. The route re-derives the learner and re-checks enrolment plus the
+ * unit's exact path in this credential on every request, so linking to it here grants
+ * nothing on its own.
+ */
+function PdfView({
+  pdf,
+  credentialSlug,
+  unitId,
+}: {
+  pdf: PdfContent;
+  credentialSlug: string;
+  unitId: string;
+}) {
+  const src = `/learn/${encodeURIComponent(credentialSlug)}/${encodeURIComponent(unitId)}/pdf`;
+  return (
+    <div className="unit-pdf">
+      <UnitDescription description={pdf.description} />
+      <object className="unit-pdf-frame" data={src} type="application/pdf">
+        {/* Shown when the browser has no inline PDF viewer — never a dead end. */}
+        <p className="unit-pdf-fallback">
+          Your browser can&rsquo;t display this PDF inline.{" "}
+          <a href={src} target="_blank" rel="noopener noreferrer">
+            Open {pdf.filename ?? "the PDF"} in a new tab
+          </a>
+          .
+        </p>
+      </object>
+      <p className="unit-pdf-meta">
+        <a href={src} target="_blank" rel="noopener noreferrer">
+          Open in a new tab
+        </a>
+        {pdf.byteSize ? <span> · {Math.round(pdf.byteSize / 1024)} KB</span> : null}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The author's optional note for a video / PDF unit.
+ *
+ * Rendered as a TEXT node, never with dangerouslySetInnerHTML — React escapes it, so an
+ * admin cannot inject markup through a description. Newlines are preserved with CSS
+ * (`white-space: pre-line`) rather than by converting them to <br>, which would mean
+ * building HTML.
+ */
+function UnitDescription({ description }: { description: string | null }) {
+  if (!description) return null;
+  return <p className="unit-description">{description}</p>;
+}
+
 function VideoView({ video }: { video: VideoContent }) {
   const embed = youTubeEmbedUrl(video.youtubeRef);
   const watch = youTubeWatchUrl(video.youtubeRef);
   if (!embed) {
     return (
       <div className="unit-video">
+        <UnitDescription description={video.description} />
         <div className="video-fallback">
           This video is currently unavailable. Please check back later.
         </div>
@@ -59,6 +112,7 @@ function VideoView({ video }: { video: VideoContent }) {
   return (
     <div className="unit-video">
       {video.title ? <h3 className="unit-subtitle">{video.title}</h3> : null}
+      <UnitDescription description={video.description} />
       <div className="video-embed">
         {/* The src is built by us from a validated 11-char id — never raw iframe HTML. */}
         <iframe
@@ -125,6 +179,16 @@ export function PlayerUnitView({
     return (
       <>
         <VideoView video={unit.video} />
+        {markCompleteForm}
+        {justCompleted ? <p className="unit-done-note">Marked complete ✓</p> : null}
+      </>
+    );
+  }
+
+  if (unit.unitType === "pdf" && unit.pdf) {
+    return (
+      <>
+        <PdfView pdf={unit.pdf} credentialSlug={credentialSlug} unitId={unit.id} />
         {markCompleteForm}
         {justCompleted ? <p className="unit-done-note">Marked complete ✓</p> : null}
       </>

@@ -75,14 +75,34 @@ export interface SubsectionInput {
 export interface UnitInput {
   title: string;
   unitType: UnitType;
+  /**
+   * video / pdf — optional prose shown above the player or the document.
+   *
+   * PLAIN TEXT, not HTML. A Reading unit is the place for rich content (it has a
+   * sanitiser); a description is a short note, and keeping it plain means React escapes it
+   * on render and there is no XSS surface here at all.
+   */
+  description?: string;
   /** video */
   youtubeRef?: string;
   /** reading */
   html?: string;
+  /** pdf — the `files` row id of an already-uploaded private PDF, never a URL or key. */
+  pdfFileId?: string;
+  /** pdf — display-only original filename. */
+  pdfFilename?: string;
+  /** pdf — display-only size. */
+  pdfByteSize?: number;
   /** mcq — raw form text, parsed and validated server-side. */
   mcqQuestions?: McqQuestionInput[];
   passMark?: number;
   attemptLimit?: number;
+  /**
+   * mcq — whether this quiz counts toward the credential's certificate.
+   * Undefined means TRUE (see UnitMetadata.mcq.counts_toward_certificate): every
+   * credential authored before the flag existed keeps its current eligibility.
+   */
+  countsTowardCertificate?: boolean;
 }
 
 export interface McqOptionInput {

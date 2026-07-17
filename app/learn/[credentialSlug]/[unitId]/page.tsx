@@ -72,7 +72,9 @@ export default async function LearnUnitPage({
 
   const alreadyComplete = navUnit?.status === "completed";
   const markCompleteForm =
-    unit.unitType === "reading" || unit.unitType === "video" ? (
+    // A PDF is passive content like a reading or a video: the learner marks it complete.
+    // (An MCQ is completed by being graded, so it is deliberately excluded.)
+    unit.unitType === "reading" || unit.unitType === "video" || unit.unitType === "pdf" ? (
       alreadyComplete ? (
         <p className="unit-done-note">Completed ✓</p>
       ) : (
